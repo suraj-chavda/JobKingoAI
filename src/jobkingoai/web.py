@@ -436,6 +436,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <option value="50">50%+ Match</option>
               <option value="70">70%+ Match</option>
             </select>
+            <select id="filter-email" onchange="resetPageAndRender()" style="width:auto;min-width:140px;">
+              <option value="all">All Contact Types</option>
+              <option value="has_email">Has Email Only</option>
+              <option value="no_email">No Email (Web Only)</option>
+            </select>
             <select id="filter-sort" onchange="resetPageAndRender()" style="width:auto;min-width:135px;">
               <option value="score">Sort: Highest Match</option>
               <option value="company">Sort: Company A-Z</option>
@@ -449,6 +454,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <button class="btn btn-ghost btn-sm" onclick="selectPageJobs()">Select Page</button>
               <button class="btn btn-ghost btn-sm" onclick="selectTopJobs()">Select Top 70%+</button>
               <button class="btn btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+              <button class="btn btn-ghost btn-sm" onclick="pruneNoEmailJobs()">Remove Non-Email Jobs</button>
               <span class="section-meta" id="bulk-count-meta">0 selected</span>
             </div>
             <button id="bulk-prep-btn" class="btn btn-sm" onclick="openBulkModal()">Bulk Prepare & Review</button>
@@ -801,6 +807,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       renderJobs(); updateBulkMeta();
     }
     function clearSelection() { selectedJobIndices.clear(); renderJobs(); updateBulkMeta(); }
+    async function pruneNoEmailJobs() {
+      try {
+        const res = await api('/api/jobs/prune-no-email', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        showBanner('Removed ' + res.removed + ' jobs without recruiter emails.');
+        clearSelection();
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+    }
 
     function resetPageAndRender() { currentPage = 1; renderJobs(); }
     function changePage(delta) { currentPage += delta; renderJobs(); }
@@ -809,6 +823,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const remoteMode = document.getElementById('filter-remote').value;
       const locVal = document.getElementById('filter-location').value.toLowerCase();
       const minScore = parseInt(document.getElementById('filter-score').value || '0', 10);
+      const emailMode = document.getElementById('filter-email').value;
       const sortBy = document.getElementById('filter-sort').value;
       const q = document.getElementById('filter-text').value.trim().toLowerCase();
       const pageSize = parseInt(document.getElementById('page-size').value || '20', 10);
@@ -818,6 +833,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         if (remoteMode === 'onsite' && j.remote) return false;
         if (locVal && !(j.location || '').toLowerCase().includes(locVal)) return false;
         if ((j.match_score || 0) < minScore) return false;
+        if (emailMode === 'has_email' && !(j.apply_email || '').trim()) return false;
+        if (emailMode === 'no_email' && (j.apply_email || '').trim()) return false;
         if (q) {
           const hay = (j.title + ' ' + j.company + ' ' + (j.matched_skills||[]).join(' ') + ' ' + (j.tags||[]).join(' ')).toLowerCase();
           if (!hay.includes(q)) return false;
@@ -1541,11 +1558,25 @@ def dispatch_web_request(
                 ctx.db.upsert_jobs(scored)
                 return 200, "application/json; charset=utf-8", {"count": len(scored), "warnings": warnings}
 
+            if clean_path == "/api/jobs/prune-no-email":
+                with ctx.db._lock:
+                    cur = ctx.db._conn.execute("DELETE FROM jobs WHERE COALESCE(TRIM(apply_email), '') = ''")
+                    ctx.db._conn.commit()
+                    removed = int(cur.rowcount or 0)
+                return 200, "application/json; charset=utf-8", {"ok": True, "removed": removed}
+
             if clean_path == "/api/for-me":
                 jobs, warnings = _run_coro(fetch_jobs_for_profile(ctx.config.profile))
                 scored = apply_fast_match(ctx.config.profile, jobs)
                 ctx.db.upsert_jobs(scored)
                 return 200, "application/json; charset=utf-8", {"count": len(scored), "warnings": warnings}
+
+            if clean_path == "/api/jobs/prune-no-email":
+                with ctx.db._lock:
+                    cur = ctx.db._conn.execute("DELETE FROM jobs WHERE COALESCE(TRIM(apply_email), '') = ''")
+                    ctx.db._conn.commit()
+                    removed = int(cur.rowcount or 0)
+                return 200, "application/json; charset=utf-8", {"ok": True, "removed": removed}
 
             if clean_path == "/api/chat":
                 msg = str(data.get("message", "")).strip()
