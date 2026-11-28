@@ -606,6 +606,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                   <option value="gemini">gemini</option>
                   <option value="anthropic">anthropic</option>
                   <option value="groq">groq</option>
+                  <option value="openrouter">openrouter</option>
                   <option value="ollama">ollama (local free)</option>
                   <option value="custom">custom</option>
                 </select>

@@ -275,7 +275,7 @@ class JobKingoAIShell:
         console.print("\n[bold cyan]LLM Provider & API Key Setup[/]")
         provider = Prompt.ask(
             "Provider",
-            choices=["openai", "gemini", "anthropic", "groq", "ollama", "custom"],
+            choices=["openai", "gemini", "anthropic", "groq", "openrouter", "ollama", "custom"],
             default=self.config.llm.provider,
         )
         self.config.llm.provider = provider

@@ -18,6 +18,7 @@ PROVIDER_DEFAULTS: Dict[str, str] = {
     "gemini": "gemini-2.5-flash",
     "anthropic": "claude-3-5-sonnet-latest",
     "groq": "llama-3.3-70b-versatile",
+    "openrouter": "openai/gpt-4o-mini",
     "ollama": "llama3.2",
     "custom": "gpt-4o-mini",
 }
@@ -27,6 +28,7 @@ PROVIDER_ENV_VARS: Dict[str, str] = {
     "gemini": "GEMINI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "groq": "GROQ_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
 }
 
 

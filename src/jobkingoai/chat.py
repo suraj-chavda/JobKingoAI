@@ -161,9 +161,9 @@ def _setup_instructions(llm_client: Optional[LLMClient]) -> str:
     return (
         f"AI chat is not active yet because no API key is configured for '{prov}'.\n"
         "How to set up AI right now:\n"
-        "  1. Type /keys to choose a provider (openai, gemini, anthropic, groq, ollama, or custom) and enter your API key.\n"
+        "  1. Type /keys to choose a provider (openai, gemini, anthropic, groq, openrouter, ollama, or custom) and enter your API key.\n"
         "  2. Or use free local AI with Ollama: select 'ollama' in /keys (no API key needed).\n"
-        "  3. Or set an environment variable (OPENAI_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY, or GROQ_API_KEY) and restart.\n"
+        "  3. Or set an environment variable (OPENAI_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY) and restart.\n"
         "Meanwhile, you can still run commands directly: /profile, /for-me, /search <role>, /jobs, /apply <#>, /bulk top, or /help."
     )
 

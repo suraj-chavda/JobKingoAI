@@ -54,7 +54,7 @@ class LLMClient:
         if not conv_messages:
             raise LLMError("Cannot send an empty prompt to the LLM.")
 
-        if prov in ("openai", "groq", "ollama", "custom"):
+        if prov in ("openai", "groq", "ollama", "openrouter", "custom"):
             return await self._openai_compatible(
                 prov=prov,
                 model=model,
@@ -107,6 +107,7 @@ class LLMClient:
         base_urls = {
             "openai": "https://api.openai.com/v1",
             "groq": "https://api.groq.com/openai/v1",
+            "openrouter": "https://openrouter.ai/api/v1",
             "ollama": "http://localhost:11434/v1",
             "custom": self.config.llm.custom_base_url.rstrip("/") or "https://api.openai.com/v1",
         }
@@ -114,13 +115,16 @@ class LLMClient:
         headers: Dict[str, str] = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        if prov == "openrouter":
+            headers["HTTP-Referer"] = "https://github.com/suraj-chavda/JobKingoAI"
+            headers["X-Title"] = "JobKingoAI"
 
         payload: Dict[str, Any] = {
             "model": model,
             "temperature": temperature,
             "messages": [{"role": "system", "content": system_prompt}, *messages],
         }
-        if json_mode and prov in ("openai", "groq"):
+        if json_mode and prov in ("openai", "groq", "openrouter"):
             payload["response_format"] = {"type": "json_object"}
 
         async def _send() -> httpx.Response:
