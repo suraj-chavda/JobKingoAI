@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -296,20 +297,20 @@ async def _fetch_remoteok(client: httpx.AsyncClient, query: str) -> List[JobList
 async def _fetch_weworkremotely(client: httpx.AsyncClient, query: str) -> List[JobListing]:
     resp = await async_retry(lambda: client.get("https://weworkremotely.com/remote-jobs.rss"))
     resp.raise_for_status()
-    soup = BeautifulSoup(resp.text, "xml")
+    root = ET.fromstring(resp.text)
     q = query.strip().lower()
     jobs: List[JobListing] = []
-    for item in soup.find_all("item")[:100]:
-        raw_title = (item.title.text if item.title else "").strip()
+    for item in root.findall(".//item")[:100]:
+        raw_title = (item.findtext("title") or "").strip()
         if ":" in raw_title:
             company, _, title = raw_title.partition(":")
         else:
             company, title = "WeWorkRemotely", raw_title
         company = company.strip()
         title = title.strip() or "Remote Role"
-        desc = html_to_text(item.description.text if item.description else "")
-        link = (item.link.text if item.link else "").strip()
-        region = (item.find("region").text if item.find("region") else "Remote").strip()
+        desc = html_to_text(item.findtext("description") or "")
+        link = (item.findtext("link") or "").strip()
+        region = (item.findtext("region") or "Remote").strip()
         haystack = f"{title} {company} {desc[:400]}".lower()
         if q and not any(tok in haystack for tok in q.split()):
             continue
