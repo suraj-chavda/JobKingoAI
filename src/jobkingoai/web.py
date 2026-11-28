@@ -27,116 +27,443 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>JobKingoAI Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>JobKingoAI</title>
   <style>
     :root {
-      --bg: #0b1020; --card: #131a2e; --border: #232d4b;
-      --text: #e5e7eb; --muted: #9ca3af; --accent: #38bdf8;
-      --green: #34d399; --yellow: #fbbf24; --red: #f87171;
+      --bg: #000000;
+      --surface: #09090b;
+      --surface-2: #111114;
+      --border: rgba(255, 255, 255, 0.11);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --text: #fafafa;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --inv-bg: #ffffff;
+      --inv-text: #000000;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg); color: var(--text); line-height: 1.5;
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-weight: 400;
+      font-size: 14px;
+      line-height: 1.55;
+      letter-spacing: -0.005em;
     }
     header {
-      padding: 14px 20px; border-bottom: 1px solid var(--border);
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
-      background: #0f1629; position: sticky; top: 0; z-index: 20;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
     }
-    .brand { font-weight: 700; font-size: 1.1rem; color: var(--accent); }
-    nav { display: flex; flex-wrap: wrap; gap: 8px; }
+    .header-inner {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--inv-bg);
+      box-shadow: 0 0 12px rgba(255, 255, 255, 0.55);
+    }
+    .brand-sub {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 2px 7px;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    nav::-webkit-scrollbar { display: none; }
     nav button {
-      background: var(--card); color: var(--text); border: 1px solid var(--border);
-      padding: 8px 12px; border-radius: 8px; cursor: pointer; font-size: 0.9rem;
+      background: transparent;
+      color: var(--text-secondary);
+      border: 1px solid transparent;
+      padding: 7px 13px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 400;
+      white-space: nowrap;
+      transition: color 0.2s var(--ease), background 0.2s var(--ease), border-color 0.2s var(--ease), transform 0.15s var(--ease);
     }
-    nav button.active { background: var(--accent); color: #061224; border-color: var(--accent); font-weight: 600; }
-    main { max-width: 1200px; margin: 0 auto; padding: 16px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    nav button:hover { color: var(--text); background: var(--surface-2); }
+    nav button.active {
+      background: var(--inv-bg);
+      color: var(--inv-text);
+      font-weight: 500;
+    }
+    main {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin: 24px 0 12px;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+    }
+    .section-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
     .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      transition: border-color 0.25s var(--ease), transform 0.25s var(--ease), background 0.25s var(--ease);
+      animation: fadeUp 0.35s var(--ease) both;
     }
-    .metric-val { font-size: 1.6rem; font-weight: 700; color: var(--accent); }
-    .metric-lbl { font-size: 0.82rem; color: var(--muted); }
+    .card:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .metric-val {
+      font-size: 26px;
+      font-weight: 400;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      line-height: 1.15;
+    }
+    .metric-lbl {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+    .skills-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
     .pipeline {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
     }
-    .stage-col { background: #0f1629; border: 1px solid var(--border); border-radius: 10px; padding: 10px; min-height: 140px; }
-    .stage-col h4 { margin: 0 0 8px; font-size: 0.9rem; color: var(--accent); display: flex; justify-content: space-between; }
-    .app-item { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin-bottom: 8px; font-size: 0.85rem; }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+    .stage-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      min-height: 180px;
+    }
+    .stage-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+    .stage-count {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .app-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px;
+      margin-bottom: 8px;
+      transition: border-color 0.2s var(--ease);
+    }
+    .app-item:hover { border-color: var(--border-strong); }
+    .app-title { font-size: 13px; font-weight: 500; color: var(--text); }
+    .app-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
     input, select, textarea {
-      background: #0f1629; color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 10px; font-size: 0.92rem;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 12px;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 400;
+      outline: none;
+      transition: border-color 0.2s var(--ease);
     }
-    input[type="text"], textarea { flex: 1; min-width: 180px; }
+    input:focus, select:focus, textarea:focus { border-color: var(--text); }
+    input[type="text"], textarea { flex: 1; min-width: 200px; }
     .btn {
-      background: var(--accent); color: #061224; border: none; border-radius: 8px;
-      padding: 8px 14px; font-weight: 600; cursor: pointer;
+      background: var(--inv-bg);
+      color: var(--inv-text);
+      border: 1px solid var(--inv-bg);
+      border-radius: 9px;
+      padding: 9px 16px;
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.2s var(--ease), transform 0.15s var(--ease);
+      white-space: nowrap;
     }
-    .btn-sm { padding: 4px 8px; font-size: 0.8rem; }
-    .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; background: #1e293b; color: var(--accent); }
-    .hidden { display: none; }
-    .chat-box { max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-    .msg { padding: 10px 12px; border-radius: 10px; max-width: 85%; white-space: pre-wrap; }
-    .msg.user { align-self: flex-end; background: #1d4ed8; color: #fff; }
-    .msg.assistant { align-self: flex-start; background: #1e293b; border: 1px solid var(--border); }
-    @media (max-width: 640px) {
-      header { padding: 10px 12px; }
-      main { padding: 10px; }
-      nav button { padding: 6px 10px; font-size: 0.82rem; }
+    .btn:hover { opacity: 0.88; }
+    .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-ghost:hover { background: var(--surface-2); border-color: var(--border-strong); opacity: 1; }
+    .btn-sm { padding: 6px 11px; font-size: 12px; }
+    .hidden { display: none !important; }
+    .chat-shell {
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 170px);
+      min-height: 420px;
+      max-height: 680px;
+    }
+    .chat-box {
+      flex: 1;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 4px 2px 16px;
+    }
+    .msg {
+      padding: 11px 14px;
+      border-radius: 12px;
+      max-width: 78%;
+      white-space: pre-wrap;
+      font-size: 13.5px;
+      line-height: 1.55;
+      animation: fadeUp 0.25s var(--ease) both;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: var(--inv-bg);
+      color: var(--inv-text);
+    }
+    .msg.assistant {
+      align-self: flex-start;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .thinking {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-size: 13px;
+      align-self: flex-start;
+      animation: fadeUp 0.2s var(--ease) both;
+    }
+    .dots { display: inline-flex; gap: 4px; }
+    .dots span {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--text);
+      animation: pulseDot 1.2s infinite ease-in-out;
+    }
+    .dots span:nth-child(2) { animation-delay: 0.2s; }
+    .dots span:nth-child(3) { animation-delay: 0.4s; }
+    .shimmer {
+      height: 68px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: linear-gradient(90deg, var(--surface) 25%, #18181b 50%, var(--surface) 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite linear;
+    }
+    .empty-state {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--text-muted);
+      font-size: 13px;
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+    }
+    .error-banner {
+      padding: 10px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: #18181b;
+      border-radius: 10px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseDot {
+      0%, 80%, 100% { opacity: 0.22; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @media (max-width: 720px) {
+      .header-inner { flex-direction: column; align-items: stretch; padding: 10px 14px; gap: 10px; }
+      main { padding: 14px 14px 48px; }
+      .grid { grid-template-columns: repeat(2, 1fr); }
+      .pipeline { grid-template-columns: 1fr; }
+      .msg { max-width: 92%; }
+      .chat-shell { height: calc(100vh - 210px); }
     }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand">JobKingoAI Dashboard</div>
-    <nav id="tabs">
-      <button class="active" onclick="showTab('overview', this)">Overview & Pipeline</button>
-      <button onclick="showTab('jobs', this)">Jobs</button>
-      <button onclick="showTab('chat', this)">AI Chat</button>
-      <button onclick="showTab('interview', this)">Interview Prep</button>
-      <button onclick="showTab('followups', this)">Follow-Ups</button>
-    </nav>
-  </header>
-  <main>
-    <section id="tab-overview">
-      <div class="grid" id="metrics"></div>
-      <div class="card" style="margin-bottom:14px;">
-        <strong>Top Matched Skills:</strong> <span id="top-skills" class="muted">Loading...</span>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>JobKingoAI</span>
+        <span class="brand-sub">Workspace</span>
       </div>
-      <h3>Application Pipeline</h3>
+      <nav id="tabs">
+        <button class="active" onclick="showTab('overview', this)">Overview</button>
+        <button onclick="showTab('jobs', this)">Jobs</button>
+        <button onclick="showTab('chat', this)">AI Chat</button>
+        <button onclick="showTab('interview', this)">Interview</button>
+        <button onclick="showTab('followups', this)">Follow-Ups</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div id="err-banner" class="error-banner hidden"></div>
+
+    <section id="tab-overview">
+      <div class="grid" id="metrics">
+        <div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div>
+      </div>
+      <div class="card">
+        <div class="skills-bar">
+          <span class="section-meta" style="text-transform:uppercase;letter-spacing:0.08em;">Top Matched Skills</span>
+          <span id="top-skills" class="section-meta">Syncing...</span>
+        </div>
+      </div>
+      <div class="section-head">
+        <h3 class="section-title">Application Pipeline</h3>
+        <span class="section-meta" id="pipeline-meta"></span>
+      </div>
       <div class="pipeline" id="pipeline"></div>
     </section>
 
     <section id="tab-jobs" class="hidden">
       <div class="row">
-        <input id="search-q" type="text" placeholder="Search live jobs (e.g. python, fastapi, react)..." />
-        <button class="btn" onclick="searchJobs()">Search Live</button>
+        <input id="search-q" type="text" placeholder="Search live roles (e.g. python, fastapi, fullstack)..." onkeydown="if(event.key==='Enter')searchJobs()" />
+        <button id="search-btn" class="btn" onclick="searchJobs()">Search Live</button>
+      </div>
+      <div id="search-thinking" class="thinking hidden" style="margin-bottom:12px;">
+        <div class="dots"><span></span><span></span><span></span></div>
+        <span>Scanning live job boards and scoring match fit...</span>
       </div>
       <div id="jobs-list"></div>
     </section>
 
     <section id="tab-chat" class="hidden">
-      <div class="card">
+      <div class="card chat-shell">
         <div class="chat-box" id="chat-box"></div>
-        <div class="row">
-          <input id="chat-in" type="text" placeholder="Ask AI about jobs, profile updates, interview prep..." onkeydown="if(event.key==='Enter')sendChat()" />
-          <button class="btn" onclick="sendChat()">Send</button>
+        <div id="chat-thinking" class="thinking hidden" style="margin-bottom:10px;">
+          <div class="dots"><span></span><span></span><span></span></div>
+          <span>Thinking through your profile, jobs, and history...</span>
+        </div>
+        <div class="row" style="margin-bottom:0;">
+          <input id="chat-in" type="text" placeholder="Ask anything about jobs, resume tailoring, profile updates, or interviews..." onkeydown="if(event.key==='Enter')sendChat()" />
+          <button id="chat-btn" class="btn" onclick="sendChat()">Send</button>
         </div>
       </div>
     </section>
 
     <section id="tab-interview" class="hidden">
       <div class="row">
-        <select id="prep-job-select"></select>
-        <button class="btn" onclick="runInterviewPrep()">Generate Prep Kit</button>
+        <select id="prep-job-select" style="flex:1;min-width:220px;"></select>
+        <button id="prep-btn" class="btn" onclick="runInterviewPrep()">Generate Prep Kit</button>
       </div>
-      <div id="prep-out" class="card">Select a job and click Generate Prep Kit.</div>
+      <div id="prep-thinking" class="thinking hidden" style="margin-bottom:12px;">
+        <div class="dots"><span></span><span></span><span></span></div>
+        <span>Synthesizing role-specific technical, STAR, and architecture prompts...</span>
+      </div>
+      <div id="prep-out" class="card">
+        <div class="empty-state">Select a role above to generate a tailored interview preparation kit.</div>
+      </div>
     </section>
 
     <section id="tab-followups" class="hidden">
+      <div class="section-head" style="margin-top:0;">
+        <h3 class="section-title">Follow-Up Queue</h3>
+        <span class="section-meta">Zero-placeholder verified drafts</span>
+      </div>
       <div id="followups-list"></div>
     </section>
   </main>
@@ -149,68 +476,93 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       if (btn) btn.classList.add('active');
     }
 
+    function esc(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
     async function api(url, opts) {
       const r = await fetch(url, opts);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       return await r.json();
     }
 
     async function loadAll() {
-      const [analytics, apps, jobs, hist, fups] = await Promise.all([
-        api('/api/analytics'),
-        api('/api/applications'),
-        api('/api/jobs'),
-        api('/api/chat/history'),
-        api('/api/followups'),
-      ]);
+      const banner = document.getElementById('err-banner');
+      try {
+        banner.classList.add('hidden');
+        const [analytics, apps, jobs, hist, fups] = await Promise.all([
+          api('/api/analytics'),
+          api('/api/applications'),
+          api('/api/jobs'),
+          api('/api/chat/history'),
+          api('/api/followups'),
+        ]);
 
-      document.getElementById('metrics').innerHTML = [
-        ['Total Jobs', analytics.total_jobs],
-        ['High Match (70%+)', analytics.high_match],
-        ['Applications', analytics.total_apps],
-        ['Interviews', analytics.interviews],
-        ['Response Rate', analytics.response_rate_pct + '%'],
-        ['Avg Match Score', analytics.avg_applied_match_score + '%'],
-      ].map(([l, v]) => `<div class="card"><div class="metric-val">${v}</div><div class="metric-lbl">${l}</div></div>`).join('');
+        document.getElementById('metrics').innerHTML = [
+          ['Cached Jobs', analytics.total_jobs],
+          ['High Match 70%+', analytics.high_match],
+          ['Applications', analytics.total_apps],
+          ['Interviews', analytics.interviews],
+          ['Response Rate', analytics.response_rate_pct + '%'],
+          ['Avg Match', analytics.avg_applied_match_score + '%'],
+        ].map(([l, v], idx) =>
+          `<div class="card" style="animation-delay:${idx * 35}ms"><div class="metric-val">${v}</div><div class="metric-lbl">${l}</div></div>`
+        ).join('');
 
-      document.getElementById('top-skills').innerHTML =
-        (analytics.top_matched_skills || []).map(s => `<span class="pill">${s}</span>`).join(' ') || 'None yet';
+        document.getElementById('top-skills').innerHTML =
+          (analytics.top_matched_skills || []).map(s => `<span class="pill">${esc(s)}</span>`).join('') || 'No matched skills yet';
 
-      const stages = ['Saved', 'Dry-Run', 'Emailed', 'Applied', 'Interview', 'Offer'];
-      document.getElementById('pipeline').innerHTML = stages.map(st => {
-        const items = apps.filter(a => a.status === st);
-        return `<div class="stage-col"><h4><span>${st}</span><span>${items.length}</span></h4>` +
-          items.map(a => `
-            <div class="app-item">
-              <strong>${a.job_title}</strong><br/>
-              <span class="metric-lbl">${a.company} (${a.match_score}%)</span><br/>
-              <select onchange="updateStage(${a.id}, this.value)" style="margin-top:6px;width:100%">
-                ${stages.concat(['Rejected']).map(opt => `<option value="${opt}" ${opt===a.status?'selected':''}>${opt}</option>`).join('')}
-              </select>
-            </div>`).join('') + `</div>`;
-      }).join('');
+        document.getElementById('pipeline-meta').textContent = apps.length + ' total tracked';
+        const stages = ['Saved', 'Dry-Run', 'Emailed', 'Applied', 'Interview', 'Offer'];
+        document.getElementById('pipeline').innerHTML = stages.map(st => {
+          const items = apps.filter(a => a.status === st);
+          return `<div class="stage-col"><div class="stage-head"><span>${st}</span><span class="stage-count">${items.length}</span></div>` +
+            (items.length ? items.map(a => `
+              <div class="app-item">
+                <div class="app-title">${esc(a.job_title)}</div>
+                <div class="app-sub">${esc(a.company)} · ${a.match_score}%</div>
+                <select onchange="updateStage(${a.id}, this.value)" style="margin-top:8px;width:100%;font-size:12px;padding:6px 8px;">
+                  ${stages.concat(['Rejected']).map(opt => `<option value="${opt}" ${opt===a.status?'selected':''}>${opt}</option>`).join('')}
+                </select>
+              </div>`).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">Empty</div>') + `</div>`;
+        }).join('');
 
-      document.getElementById('jobs-list').innerHTML = jobs.slice(0, 30).map((j, i) => `
-        <div class="card" style="margin-bottom:10px;">
-          <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-            <strong>#${i+1} ${j.title} @ ${j.company}</strong>
-            <span class="pill">${j.match_score}% match</span>
-          </div>
-          <div class="metric-lbl">${j.location} | ${j.apply_email || 'Web URL'} | Exp: ${j.experience_fit || 'N/A'} | Salary: ${j.salary_fit || 'N/A'}</div>
-          <div style="margin-top:6px;font-size:0.84rem;">Matched: ${(j.matched_skills||[]).join(', ') || 'None'}</div>
-        </div>`).join('') || '<div class="card">No jobs cached yet.</div>';
+        document.getElementById('jobs-list').innerHTML = jobs.slice(0, 30).map((j, i) => `
+          <div class="card" style="margin-bottom:10px;animation-delay:${Math.min(i, 8) * 25}ms">
+            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+              <span style="font-weight:500;font-size:14px;">#${i+1} ${esc(j.title)} · ${esc(j.company)}</span>
+              <span class="pill">${j.match_score}% match</span>
+            </div>
+            <div class="section-meta">${esc(j.location)} · ${esc(j.apply_email || 'Web URL')} · Exp: ${esc(j.experience_fit || 'N/A')} · Salary: ${esc(j.salary_fit || 'N/A')}</div>
+            <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
+              ${(j.matched_skills||[]).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No direct skill tags</span>'}
+            </div>
+          </div>`).join('') || '<div class="empty-state">No cached jobs yet. Search above or run /for-me in CLI.</div>';
 
-      document.getElementById('prep-job-select').innerHTML = jobs.slice(0, 25).map((j, i) =>
-        `<option value="${i+1}">#${i+1} ${j.title} @ ${j.company}</option>`).join('');
+        document.getElementById('prep-job-select').innerHTML = jobs.length
+          ? jobs.slice(0, 25).map((j, i) => `<option value="${i+1}">#${i+1} ${esc(j.title)} · ${esc(j.company)}</option>`).join('')
+          : '<option value="1">No jobs loaded yet</option>';
 
-      const box = document.getElementById('chat-box');
-      box.innerHTML = hist.map(m => `<div class="msg ${m.role}">${m.content}</div>`).join('');
-      box.scrollTop = box.scrollHeight;
+        const box = document.getElementById('chat-box');
+        box.innerHTML = hist.length
+          ? hist.map(m => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('')
+          : '<div class="empty-state">Start a conversation below. Your messages and AI replies persist in SQLite.</div>';
+        box.scrollTop = box.scrollHeight;
 
-      document.getElementById('followups-list').innerHTML = fups.map(a => `
-        <div class="card" style="margin-bottom:10px;">
-          <strong>${a.job_title} @ ${a.company}</strong> (${a.apply_email}) - Status: ${a.status}
-          <div style="margin-top:8px;"><button class="btn btn-sm" onclick="sendFollowup(${a.id})">Send Follow-Up</button></div>
-        </div>`).join('') || '<div class="card">No emailed applications ready for follow-up yet.</div>';
+        document.getElementById('followups-list').innerHTML = fups.length
+          ? fups.map(a => `
+            <div class="card" style="margin-bottom:10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <div class="app-title">${esc(a.job_title)} · ${esc(a.company)}</div>
+                <div class="app-sub">${esc(a.apply_email)} · ${esc(a.status)}</div>
+              </div>
+              <button class="btn btn-ghost btn-sm" onclick="sendFollowup(${a.id}, this)">Send Follow-Up</button>
+            </div>`).join('')
+          : '<div class="empty-state">No emailed applications ready for follow-up yet.</div>';
+      } catch (err) {
+        banner.textContent = 'Connection error while syncing workspace: ' + err.message;
+        banner.classList.remove('hidden');
+      }
     }
 
     async function updateStage(id, status) {
@@ -223,45 +575,88 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     async function searchJobs() {
       const q = document.getElementById('search-q').value || 'python';
-      await api('/api/search', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({query: q})
-      });
-      await loadAll();
+      const btn = document.getElementById('search-btn');
+      const think = document.getElementById('search-thinking');
+      btn.disabled = true;
+      think.classList.remove('hidden');
+      try {
+        await api('/api/search', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({query: q})
+        });
+        await loadAll();
+      } finally {
+        btn.disabled = false;
+        think.classList.add('hidden');
+      }
     }
 
     async function sendChat() {
       const inp = document.getElementById('chat-in');
+      const btn = document.getElementById('chat-btn');
+      const think = document.getElementById('chat-thinking');
       const msg = inp.value.trim();
       if (!msg) return;
       inp.value = '';
-      await api('/api/chat', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({message: msg})
-      });
-      await loadAll();
+      btn.disabled = true;
+      think.classList.remove('hidden');
+      const box = document.getElementById('chat-box');
+      box.insertAdjacentHTML('beforeend', `<div class="msg user">${esc(msg)}</div>`);
+      box.scrollTop = box.scrollHeight;
+      try {
+        await api('/api/chat', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({message: msg})
+        });
+        await loadAll();
+      } finally {
+        btn.disabled = false;
+        think.classList.add('hidden');
+      }
     }
 
     async function runInterviewPrep() {
       const idx = parseInt(document.getElementById('prep-job-select').value || '1', 10);
-      const data = await api('/api/interview', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({job_index: idx})
-      });
-      document.getElementById('prep-out').innerHTML = `
-        <h4>Pitch</h4><p>${data.pitch || ''}</p>
-        <h4>Technical Questions</h4><ul>${(data.technical_questions||[]).map(q=>`<li>${q}</li>`).join('')}</ul>
-        <h4>Behavioral Questions (STAR)</h4><ul>${(data.behavioral_questions||[]).map(q=>`<li>${q}</li>`).join('')}</ul>
-        <h4>System Design</h4><p>${data.system_design_prompt || ''}</p>`;
+      const btn = document.getElementById('prep-btn');
+      const think = document.getElementById('prep-thinking');
+      btn.disabled = true;
+      think.classList.remove('hidden');
+      try {
+        const data = await api('/api/interview', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_index: idx})
+        });
+        if (data.error) {
+          document.getElementById('prep-out').innerHTML = `<div class="empty-state">${esc(data.error)}</div>`;
+          return;
+        }
+        document.getElementById('prep-out').innerHTML = `
+          <div class="section-title" style="margin-bottom:6px;">30-Second Pitch</div>
+          <p style="margin-top:0;color:var(--text);">${esc(data.pitch || '')}</p>
+          <div class="section-title" style="margin:14px 0 6px;">Technical Questions</div>
+          <ul style="padding-left:18px;margin:0;">${(data.technical_questions||[]).map(q=>`<li style="margin-bottom:6px;">${esc(q)}</li>`).join('')}</ul>
+          <div class="section-title" style="margin:14px 0 6px;">Behavioral Questions (STAR)</div>
+          <ul style="padding-left:18px;margin:0;">${(data.behavioral_questions||[]).map(q=>`<li style="margin-bottom:6px;">${esc(q)}</li>`).join('')}</ul>
+          <div class="section-title" style="margin:14px 0 6px;">System Design</div>
+          <p style="margin:0;color:var(--text);">${esc(data.system_design_prompt || '')}</p>`;
+      } finally {
+        btn.disabled = false;
+        think.classList.add('hidden');
+      }
     }
 
-    async function sendFollowup(appId) {
-      const res = await api('/api/followups/send', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({app_id: appId})
-      });
-      alert(res.message || 'Done');
-      await loadAll();
+    async function sendFollowup(appId, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/followups/send', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({app_id: appId})
+        });
+        alert(res.message || 'Done');
+        await loadAll();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     loadAll();

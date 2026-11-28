@@ -203,7 +203,7 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
     ctx = WebAppContext(config=cfg, db=db)
     status, _ct, html = dispatch_web_request(ctx, "GET", "/")
     assert status == 200
-    assert "JobKingoAI Dashboard" in html
+    assert "JobKingoAI" in html
     assert "viewport" in html
 
     status, _ct, analytics = dispatch_web_request(ctx, "GET", "/api/analytics")
