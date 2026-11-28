@@ -457,8 +457,8 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         leading=12.2,
         textColor=colors.HexColor("#111827"),
         alignment=TA_LEFT,
-        leftIndent=11,
-        firstLineIndent=-7,
+        leftIndent=9,
+        firstLineIndent=-9,
         spaceAfter=1.8,
     )
     row_left_bold = ParagraphStyle(
@@ -520,7 +520,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         nonlocal skill_rows
         if not skill_rows:
             return
-        tbl = Table(skill_rows, colWidths=[0.85 * inch, avail_width - 0.85 * inch])
+        tbl = Table(skill_rows, colWidths=[1.05 * inch, avail_width - 1.05 * inch])
         tbl.setStyle(
             TableStyle(
                 [
