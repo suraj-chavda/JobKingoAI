@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -24,9 +25,30 @@ class JobDatabase:
     def __init__(self, db_path: Optional[Path] = None) -> None:
         self.db_path = db_path or (get_app_dir() / "jobkingoai.db")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        self._conn = self._connect_with_recovery()
         self._init_schema()
+
+    def _connect_with_recovery(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            check = conn.execute("PRAGMA quick_check").fetchone()
+            if not check or str(check[0]).lower() != "ok":
+                raise sqlite3.DatabaseError("SQLite quick_check failed")
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            return conn
+        except sqlite3.DatabaseError:
+            conn.close()
+            backup = self.db_path.with_suffix(f".db.corrupt.{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+            if self.db_path.exists():
+                self.db_path.rename(backup)
+            fresh = sqlite3.connect(str(self.db_path), check_same_thread=False)
+            fresh.row_factory = sqlite3.Row
+            fresh.execute("PRAGMA journal_mode=WAL")
+            fresh.execute("PRAGMA synchronous=NORMAL")
+            return fresh
 
     def _init_schema(self) -> None:
         cur = self._conn.cursor()
@@ -190,17 +212,18 @@ class JobDatabase:
         self._conn.commit()
 
     def list_jobs(self, limit: int = 200, min_score: int = 0) -> List[JobListing]:
-        cur = self._conn.cursor()
-        rows = cur.execute(
-            """
-            SELECT * FROM jobs
-            WHERE match_score >= ?
-            ORDER BY match_score DESC, fetched_at DESC
-            LIMIT ?
-            """,
-            (min_score, limit),
-        ).fetchall()
-        return [self._row_to_job(r) for r in rows]
+        with self._lock:
+            cur = self._conn.cursor()
+            rows = cur.execute(
+                """
+                SELECT * FROM jobs
+                WHERE match_score >= ?
+                ORDER BY match_score DESC, fetched_at DESC
+                LIMIT ?
+                """,
+                (min_score, limit),
+            ).fetchall()
+            return [self._row_to_job(r) for r in rows]
 
     @staticmethod
     def _row_to_job(row: sqlite3.Row) -> JobListing:
@@ -253,28 +276,12 @@ class JobDatabase:
         return int(cur.lastrowid)
 
     def list_applications(self, limit: int = 200) -> List[ApplicationRecord]:
-        cur = self._conn.cursor()
-        rows = cur.execute(
-            "SELECT * FROM applications ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
-        return [
-            ApplicationRecord(
-                id=r["id"],
-                job_id=r["job_id"],
-                job_title=r["job_title"],
-                company=r["company"],
-                apply_email=r["apply_email"] or "",
-                apply_url=r["apply_url"] or "",
-                match_score=int(r["match_score"] or 0),
-                status=r["status"],
-                resume_path=r["resume_path"] or "",
-                cover_letter=r["cover_letter"] or "",
-                notes=r["notes"] or "",
-                created_at=r["created_at"],
-                updated_at=r["updated_at"],
-            )
-            for r in rows
-        ]
+        with self._lock:
+            cur = self._conn.cursor()
+            rows = cur.execute(
+                "SELECT * FROM applications ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [self._row_to_app(r) for r in rows]
 
     def update_application_status(self, app_id: int, status: str, notes: str = "") -> None:
         now = _utc_now()
@@ -315,23 +322,24 @@ class JobDatabase:
         ]
 
     def get_stats(self) -> Dict[str, int]:
-        cur = self._conn.cursor()
-        total_jobs = cur.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-        high_match = cur.execute("SELECT COUNT(*) FROM jobs WHERE match_score >= 70").fetchone()[0]
-        total_apps = cur.execute("SELECT COUNT(*) FROM applications").fetchone()[0]
-        emailed = cur.execute(
-            "SELECT COUNT(*) FROM applications WHERE status IN ('Emailed', 'Applied')"
-        ).fetchone()[0]
-        interviews = cur.execute(
-            "SELECT COUNT(*) FROM applications WHERE status = 'Interview'"
-        ).fetchone()[0]
-        return {
-            "total_jobs": int(total_jobs),
-            "high_match": int(high_match),
-            "total_apps": int(total_apps),
-            "emailed": int(emailed),
-            "interviews": int(interviews),
-        }
+        with self._lock:
+            cur = self._conn.cursor()
+            total_jobs = cur.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            high_match = cur.execute("SELECT COUNT(*) FROM jobs WHERE match_score >= 70").fetchone()[0]
+            total_apps = cur.execute("SELECT COUNT(*) FROM applications").fetchone()[0]
+            emailed = cur.execute(
+                "SELECT COUNT(*) FROM applications WHERE status IN ('Emailed', 'Applied')"
+            ).fetchone()[0]
+            interviews = cur.execute(
+                "SELECT COUNT(*) FROM applications WHERE status = 'Interview'"
+            ).fetchone()[0]
+            return {
+                "total_jobs": int(total_jobs),
+                "high_match": int(high_match),
+                "total_apps": int(total_apps),
+                "emailed": int(emailed),
+                "interviews": int(interviews),
+            }
 
     def add_chat_message(
         self,
@@ -507,33 +515,34 @@ class JobDatabase:
 
     def get_analytics(self) -> Dict[str, Any]:
         """Compute comprehensive job search and application pipeline analytics."""
-        cur = self._conn.cursor()
-        stats = self.get_stats()
-        rows = cur.execute("SELECT status, COUNT(*) as cnt FROM applications GROUP BY status").fetchall()
-        status_counts: Dict[str, int] = {r["status"]: int(r["cnt"]) for r in rows}
+        with self._lock:
+            cur = self._conn.cursor()
+            stats = self.get_stats()
+            rows = cur.execute("SELECT status, COUNT(*) as cnt FROM applications GROUP BY status").fetchall()
+            status_counts: Dict[str, int] = {r["status"]: int(r["cnt"]) for r in rows}
 
-        avg_row = cur.execute("SELECT COALESCE(AVG(match_score), 0) FROM applications").fetchone()
-        avg_score = round(float(avg_row[0] or 0), 1)
+            avg_row = cur.execute("SELECT COALESCE(AVG(match_score), 0) FROM applications").fetchone()
+            avg_score = round(float(avg_row[0] or 0), 1)
 
-        sent_total = sum(status_counts.get(s, 0) for s in ("Emailed", "Applied", "Interview", "Offer", "Rejected"))
-        interviews = status_counts.get("Interview", 0)
-        offers = status_counts.get("Offer", 0)
-        responses = interviews + offers + status_counts.get("Rejected", 0)
+            sent_total = sum(status_counts.get(s, 0) for s in ("Emailed", "Applied", "Interview", "Offer", "Rejected"))
+            interviews = status_counts.get("Interview", 0)
+            offers = status_counts.get("Offer", 0)
+            responses = interviews + offers + status_counts.get("Rejected", 0)
 
-        skill_counts: Dict[str, int] = {}
-        for r in cur.execute("SELECT matched_skills_json FROM jobs WHERE match_score >= 60 LIMIT 200").fetchall():
-            for sk in json.loads(r["matched_skills_json"] or "[]"):
-                skill_counts[sk] = skill_counts.get(sk, 0) + 1
-        top_skills = [k for k, _ in sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)[:8]]
+            skill_counts: Dict[str, int] = {}
+            for r in cur.execute("SELECT matched_skills_json FROM jobs WHERE match_score >= 60 LIMIT 200").fetchall():
+                for sk in json.loads(r["matched_skills_json"] or "[]"):
+                    skill_counts[sk] = skill_counts.get(sk, 0) + 1
+            top_skills = [k for k, _ in sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)[:8]]
 
-        return {
-            **stats,
-            "status_counts": status_counts,
-            "avg_applied_match_score": avg_score,
-            "sent_total": sent_total,
-            "offers": offers,
-            "response_rate_pct": round((responses / sent_total) * 100, 1) if sent_total else 0.0,
-            "interview_rate_pct": round((interviews / sent_total) * 100, 1) if sent_total else 0.0,
-            "top_matched_skills": top_skills,
-            "schema_version": self.get_schema_version(),
-        }
+            return {
+                **stats,
+                "status_counts": status_counts,
+                "avg_applied_match_score": avg_score,
+                "sent_total": sent_total,
+                "offers": offers,
+                "response_rate_pct": round((responses / sent_total) * 100, 1) if sent_total else 0.0,
+                "interview_rate_pct": round((interviews / sent_total) * 100, 1) if sent_total else 0.0,
+                "top_matched_skills": top_skills,
+                "schema_version": self.get_schema_version(),
+            }

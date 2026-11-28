@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional, Tuple
@@ -277,6 +278,7 @@ class WebAppContext:
         self.config = config or AppConfig.load()
         self.db = db or JobDatabase()
         self.llm = LLMClient(self.config)
+        self.lock = threading.RLock()
 
 
 def dispatch_web_request(
@@ -409,11 +411,14 @@ def _make_handler(ctx: WebAppContext):
                 return {}
 
         def do_GET(self) -> None:  # noqa: N802
-            status, ctype, payload = dispatch_web_request(ctx, "GET", self.path)
+            with ctx.lock:
+                status, ctype, payload = dispatch_web_request(ctx, "GET", self.path)
             self._send_response(status, ctype, payload)
 
         def do_POST(self) -> None:  # noqa: N802
-            status, ctype, payload = dispatch_web_request(ctx, "POST", self.path, self._read_json())
+            body = self._read_json()
+            with ctx.lock:
+                status, ctype, payload = dispatch_web_request(ctx, "POST", self.path, body)
             self._send_response(status, ctype, payload)
 
     return Handler
@@ -431,9 +436,15 @@ def create_web_server(
     return server, ctx
 
 
-def run_web_server(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
+def run_web_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+    config: Optional[AppConfig] = None,
+    db: Optional[JobDatabase] = None,
+) -> None:
     """Start the responsive web dashboard server until interrupted."""
-    server, _ = create_web_server(host=host, port=port)
+    server, _ = create_web_server(host=host, port=port, config=config, db=db)
     url = f"http://{host}:{server.server_address[1]}"
     if open_browser:
         webbrowser.open(url)

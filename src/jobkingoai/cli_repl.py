@@ -1152,4 +1152,4 @@ class JobKingoAIShell:
 
         console.print("[bold cyan]Launching JobKingoAI Web Dashboard at http://127.0.0.1:8765[/]")
         console.print("[dim]Press Ctrl+C to return to CLI.[/]")
-        run_web_server(host="127.0.0.1", port=8765, open_browser=True)
+        run_web_server(host="127.0.0.1", port=8765, open_browser=True, config=self.config, db=self.db)
