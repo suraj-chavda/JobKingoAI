@@ -3,25 +3,45 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from jobkingoai import __app_name__, __version__
 from jobkingoai.chat import route_chat_message
-from jobkingoai.config import AppConfig
+from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, get_resumes_dir, mask_secret
 from jobkingoai.database import JobDatabase
+from jobkingoai.emailer import send_application_email, test_smtp_connection
 from jobkingoai.followup import draft_followup_email, send_followup_email
 from jobkingoai.interview import generate_interview_prep
-from jobkingoai.job_fetcher import fetch_latest_jobs
+from jobkingoai.job_fetcher import fetch_jobs_for_profile, fetch_latest_jobs
 from jobkingoai.llm import LLMClient
 from jobkingoai.logging_config import get_logger
 from jobkingoai.matcher import apply_fast_match, compute_fast_match
+from jobkingoai.models import ApplicationRecord, JobListing
+from jobkingoai.resume_gen import (
+    generate_cover_letter,
+    generate_tailored_resume_markdown,
+    save_resume_bundle,
+)
+from jobkingoai.validator import find_placeholders, validate_application
 
 logger = get_logger("jobkingoai.web")
+
+
+def _run_coro(coro: Any) -> Any:
+    """Run an async coroutine safely from sync handlers, even if a loop is active."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -139,7 +159,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
     .section-title {
       margin: 0;
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 500;
       text-transform: uppercase;
       letter-spacing: 0.08em;
@@ -156,12 +176,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       gap: 10px;
       margin-bottom: 16px;
     }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 12px;
       padding: 16px;
-      transition: border-color 0.25s var(--ease), transform 0.25s var(--ease), background 0.25s var(--ease);
+      transition: border-color 0.25s var(--ease), background 0.25s var(--ease);
       animation: fadeUp 0.35s var(--ease) both;
     }
     .card:hover { border-color: var(--border-strong); background: var(--surface-2); }
@@ -238,6 +263,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .app-title { font-size: 13px; font-weight: 500; color: var(--text); }
     .app-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
     .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field label { font-size: 12px; color: var(--text-secondary); }
     input, select, textarea {
       background: var(--surface);
       color: var(--text);
@@ -248,10 +275,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       font-size: 13px;
       font-weight: 400;
       outline: none;
+      width: 100%;
       transition: border-color 0.2s var(--ease);
     }
     input:focus, select:focus, textarea:focus { border-color: var(--text); }
-    input[type="text"], textarea { flex: 1; min-width: 200px; }
+    .row input[type="text"] { flex: 1; min-width: 200px; width: auto; }
     .btn {
       background: var(--inv-bg);
       color: var(--inv-text);
@@ -264,6 +292,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       cursor: pointer;
       transition: opacity 0.2s var(--ease), transform 0.15s var(--ease);
       white-space: nowrap;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
     .btn:hover { opacity: 0.88; }
     .btn:active { transform: scale(0.98); }
@@ -350,14 +382,36 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       border: 1px dashed var(--border);
       border-radius: 12px;
     }
-    .error-banner {
+    .banner {
       padding: 10px 14px;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      background: #18181b;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
       border-radius: 10px;
       margin-bottom: 14px;
       font-size: 13px;
       color: var(--text);
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal {
+      width: 100%;
+      max-width: 680px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 20px;
+      animation: fadeUp 0.25s var(--ease) both;
     }
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(6px); }
@@ -387,20 +441,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div class="brand">
         <span class="brand-dot"></span>
         <span>JobKingoAI</span>
-        <span class="brand-sub">Workspace</span>
+        <span class="brand-sub" id="hdr-status">Workspace</span>
       </div>
       <nav id="tabs">
         <button class="active" onclick="showTab('overview', this)">Overview</button>
         <button onclick="showTab('jobs', this)">Jobs</button>
         <button onclick="showTab('chat', this)">AI Chat</button>
+        <button onclick="showTab('resumes', this)">Resumes</button>
         <button onclick="showTab('interview', this)">Interview</button>
         <button onclick="showTab('followups', this)">Follow-Ups</button>
+        <button onclick="showTab('settings', this)">Settings</button>
       </nav>
     </div>
   </header>
 
   <main>
-    <div id="err-banner" class="error-banner hidden"></div>
+    <div id="status-banner" class="banner hidden"></div>
 
     <section id="tab-overview">
       <div class="grid" id="metrics">
@@ -423,6 +479,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div class="row">
         <input id="search-q" type="text" placeholder="Search live roles (e.g. python, fastapi, fullstack)..." onkeydown="if(event.key==='Enter')searchJobs()" />
         <button id="search-btn" class="btn" onclick="searchJobs()">Search Live</button>
+        <button id="forme-btn" class="btn btn-ghost" onclick="searchForMe()">Find For Me</button>
       </div>
       <div id="search-thinking" class="thinking hidden" style="margin-bottom:12px;">
         <div class="dots"><span></span><span></span><span></span></div>
@@ -436,18 +493,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="chat-box" id="chat-box"></div>
         <div id="chat-thinking" class="thinking hidden" style="margin-bottom:10px;">
           <div class="dots"><span></span><span></span><span></span></div>
-          <span>Thinking through your profile, jobs, and history...</span>
+          <span>Thinking and executing request...</span>
         </div>
         <div class="row" style="margin-bottom:0;">
-          <input id="chat-in" type="text" placeholder="Ask anything about jobs, resume tailoring, profile updates, or interviews..." onkeydown="if(event.key==='Enter')sendChat()" />
+          <input id="chat-in" type="text" placeholder="Try: 'generate resume', 'find jobs for me', 'show analytics', or ask anything..." onkeydown="if(event.key==='Enter')sendChat()" />
           <button id="chat-btn" class="btn" onclick="sendChat()">Send</button>
         </div>
       </div>
     </section>
 
+    <section id="tab-resumes" class="hidden">
+      <div class="row" style="justify-content:space-between;">
+        <div>
+          <h3 class="section-title" style="margin:0;">ATS-Standard Resumes</h3>
+          <span class="section-meta">Generated PDFs stored in project resumes/</span>
+        </div>
+        <button id="gen-res-btn" class="btn" onclick="generateGeneralResume()">Generate General Resume PDF</button>
+      </div>
+      <div id="resume-thinking" class="thinking hidden" style="margin-bottom:12px;">
+        <div class="dots"><span></span><span></span><span></span></div>
+        <span>Building ATS-standard PDF resume...</span>
+      </div>
+      <div id="resumes-list"></div>
+    </section>
+
     <section id="tab-interview" class="hidden">
       <div class="row">
-        <select id="prep-job-select" style="flex:1;min-width:220px;"></select>
+        <select id="prep-job-select" style="flex:1;min-width:220px;width:auto;"></select>
         <button id="prep-btn" class="btn" onclick="runInterviewPrep()">Generate Prep Kit</button>
       </div>
       <div id="prep-thinking" class="thinking hidden" style="margin-bottom:12px;">
@@ -466,9 +538,88 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       </div>
       <div id="followups-list"></div>
     </section>
+
+    <section id="tab-settings" class="hidden">
+      <div class="two-col">
+        <div class="card">
+          <div class="section-title" style="margin-bottom:14px;">AI / LLM Provider</div>
+          <div class="field"><label>Provider</label>
+            <select id="set-llm-prov">
+              <option value="openai">openai</option>
+              <option value="gemini">gemini</option>
+              <option value="anthropic">anthropic</option>
+              <option value="groq">groq</option>
+              <option value="ollama">ollama (local free)</option>
+              <option value="custom">custom</option>
+            </select>
+          </div>
+          <div class="field"><label>Model</label><input id="set-llm-model" type="text" placeholder="gpt-4o-mini / gemini-2.5-flash / llama3.2" /></div>
+          <div class="field"><label>API Key (leave blank to keep existing)</label><input id="set-llm-key" type="password" placeholder="sk-..." /></div>
+          <div class="row" style="margin-bottom:0;">
+            <button class="btn" onclick="saveLLM()">Save AI Settings</button>
+            <button class="btn btn-ghost" onclick="testLLM()">Test Connection</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title" style="margin-bottom:14px;">SMTP Auto-Mail</div>
+          <div class="field"><label>SMTP Host</label><input id="set-smtp-host" type="text" /></div>
+          <div class="field"><label>SMTP Port</label><input id="set-smtp-port" type="number" /></div>
+          <div class="field"><label>Email / Username</label><input id="set-smtp-user" type="text" /></div>
+          <div class="field"><label>App Password (leave blank to keep)</label><input id="set-smtp-pass" type="password" /></div>
+          <div class="field"><label><input id="set-smtp-dry" type="checkbox" style="width:auto;margin-right:8px;" />Dry-Run Safe Mode (saves .eml preview)</label></div>
+          <div class="row" style="margin-bottom:0;">
+            <button class="btn" onclick="saveSMTP()">Save SMTP</button>
+            <button class="btn btn-ghost" onclick="testSMTP()">Test SMTP</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px;">
+        <div class="section-title" style="margin-bottom:14px;">Candidate Profile</div>
+        <div class="two-col">
+          <div class="field"><label>Full Name</label><input id="set-prof-name" type="text" /></div>
+          <div class="field"><label>Email</label><input id="set-prof-email" type="text" /></div>
+          <div class="field"><label>Headline / Target Role</label><input id="set-prof-head" type="text" /></div>
+          <div class="field"><label>Years of Experience</label><input id="set-prof-yrs" type="number" /></div>
+        </div>
+        <div class="field"><label>Skills (comma-separated)</label><input id="set-prof-skills" type="text" /></div>
+        <div class="field"><label>Summary</label><textarea id="set-prof-sum" rows="3"></textarea></div>
+        <button class="btn" onclick="saveProfile()">Save Profile</button>
+      </div>
+    </section>
   </main>
 
+  <div id="apply-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <span class="section-title" id="modal-title">Pre-Send Application Review</span>
+        <button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button>
+      </div>
+      <div id="modal-val" class="section-meta" style="margin-bottom:10px;"></div>
+      <div class="field"><label>Recipient Email (leave blank to save only)</label><input id="modal-to" type="text" /></div>
+      <div class="field"><label>Subject</label><input id="modal-subj" type="text" /></div>
+      <div class="field"><label>Email Body (zero placeholders enforced)</label><textarea id="modal-body" rows="8"></textarea></div>
+      <div id="modal-pdf" class="section-meta" style="margin-bottom:12px;"></div>
+      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+        <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+        <button id="modal-send-btn" class="btn" onclick="confirmSendModal()">Confirm & Send</button>
+      </div>
+    </div>
+  </div>
+
   <script>
+    let currentPrepJobIdx = null;
+    let currentPrepPdf = '';
+
+    function showBanner(msg) {
+      const b = document.getElementById('status-banner');
+      if (!msg) { b.classList.add('hidden'); return; }
+      b.textContent = msg;
+      b.classList.remove('hidden');
+      setTimeout(() => b.classList.add('hidden'), 6000);
+    }
+
     function showTab(name, btn) {
       document.querySelectorAll('main section').forEach(s => s.classList.add('hidden'));
       document.getElementById('tab-' + name).classList.remove('hidden');
@@ -482,21 +633,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     async function api(url, opts) {
       const r = await fetch(url, opts);
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return await r.json();
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || data.message || ('HTTP ' + r.status));
+      return data;
     }
 
     async function loadAll() {
-      const banner = document.getElementById('err-banner');
       try {
-        banner.classList.add('hidden');
-        const [analytics, apps, jobs, hist, fups] = await Promise.all([
+        const [analytics, apps, jobs, hist, fups, resumes, settings] = await Promise.all([
           api('/api/analytics'),
           api('/api/applications'),
           api('/api/jobs'),
           api('/api/chat/history'),
           api('/api/followups'),
+          api('/api/resumes'),
+          api('/api/settings'),
         ]);
+
+        document.getElementById('hdr-status').textContent =
+          (settings.llm.ready ? settings.llm.provider : 'AI not set') + ' · ' + (settings.smtp.dry_run ? 'Dry-Run' : 'Live SMTP');
 
         document.getElementById('metrics').innerHTML = [
           ['Cached Jobs', analytics.total_jobs],
@@ -537,7 +692,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
               ${(j.matched_skills||[]).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No direct skill tags</span>'}
             </div>
-          </div>`).join('') || '<div class="empty-state">No cached jobs yet. Search above or run /for-me in CLI.</div>';
+            <div class="row" style="margin-top:12px;margin-bottom:0;">
+              <button class="btn btn-sm" onclick="openApplyModal(${i+1})">Prepare & Review Email</button>
+              <button class="btn btn-ghost btn-sm" onclick="generateJobResume(${i+1}, this)">Tailor Resume PDF</button>
+            </div>
+          </div>`).join('') || '<div class="empty-state">No cached jobs yet. Click Search Live or Find For Me above.</div>';
 
         document.getElementById('prep-job-select').innerHTML = jobs.length
           ? jobs.slice(0, 25).map((j, i) => `<option value="${i+1}">#${i+1} ${esc(j.title)} · ${esc(j.company)}</option>`).join('')
@@ -549,6 +708,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           : '<div class="empty-state">Start a conversation below. Your messages and AI replies persist in SQLite.</div>';
         box.scrollTop = box.scrollHeight;
 
+        document.getElementById('resumes-list').innerHTML = resumes.length
+          ? resumes.map(r => `
+            <div class="card" style="margin-bottom:10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+              <div>
+                <div class="app-title">${esc(r.name)}</div>
+                <div class="app-sub">${r.size_kb} KB · ${esc(r.updated_at)}</div>
+              </div>
+              <a class="btn btn-ghost btn-sm" href="/api/resumes/download?file=${encodeURIComponent(r.name)}" target="_blank">Open / Download PDF</a>
+            </div>`).join('')
+          : '<div class="empty-state">No generated PDF resumes yet. Click Generate General Resume PDF above.</div>';
+
         document.getElementById('followups-list').innerHTML = fups.length
           ? fups.map(a => `
             <div class="card" style="margin-bottom:10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
@@ -559,36 +729,60 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <button class="btn btn-ghost btn-sm" onclick="sendFollowup(${a.id}, this)">Send Follow-Up</button>
             </div>`).join('')
           : '<div class="empty-state">No emailed applications ready for follow-up yet.</div>';
+
+        document.getElementById('set-llm-prov').value = settings.llm.provider || 'openai';
+        document.getElementById('set-llm-model').value = settings.llm.model || '';
+        document.getElementById('set-smtp-host').value = settings.smtp.host || 'smtp.gmail.com';
+        document.getElementById('set-smtp-port').value = settings.smtp.port || 587;
+        document.getElementById('set-smtp-user').value = settings.smtp.username || '';
+        document.getElementById('set-smtp-dry').checked = Boolean(settings.smtp.dry_run);
+        document.getElementById('set-prof-name').value = settings.profile.full_name || '';
+        document.getElementById('set-prof-email').value = settings.profile.email || '';
+        document.getElementById('set-prof-head').value = settings.profile.headline || '';
+        document.getElementById('set-prof-yrs').value = settings.profile.experience_years || 0;
+        document.getElementById('set-prof-skills').value = (settings.profile.skills || []).join(', ');
+        document.getElementById('set-prof-sum').value = settings.profile.summary || '';
       } catch (err) {
-        banner.textContent = 'Connection error while syncing workspace: ' + err.message;
-        banner.classList.remove('hidden');
+        showBanner('Sync error: ' + err.message);
       }
     }
 
     async function updateStage(id, status) {
-      await api('/api/applications/status', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({id, status})
-      });
-      await loadAll();
+      try {
+        await api('/api/applications/status', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({id, status})
+        });
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
     }
 
     async function searchJobs() {
       const q = document.getElementById('search-q').value || 'python';
       const btn = document.getElementById('search-btn');
       const think = document.getElementById('search-thinking');
-      btn.disabled = true;
-      think.classList.remove('hidden');
+      btn.disabled = true; think.classList.remove('hidden');
       try {
-        await api('/api/search', {
+        const res = await api('/api/search', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({query: q})
         });
+        showBanner('Found ' + res.count + ' jobs for "' + q + '".');
         await loadAll();
-      } finally {
-        btn.disabled = false;
-        think.classList.add('hidden');
-      }
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; think.classList.add('hidden'); }
+    }
+
+    async function searchForMe() {
+      const btn = document.getElementById('forme-btn');
+      const think = document.getElementById('search-thinking');
+      btn.disabled = true; think.classList.remove('hidden');
+      try {
+        const res = await api('/api/for-me', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        showBanner('Scraped ' + res.count + ' jobs matched to your profile.');
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; think.classList.add('hidden'); }
     }
 
     async function sendChat() {
@@ -598,8 +792,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const msg = inp.value.trim();
       if (!msg) return;
       inp.value = '';
-      btn.disabled = true;
-      think.classList.remove('hidden');
+      btn.disabled = true; think.classList.remove('hidden');
       const box = document.getElementById('chat-box');
       box.insertAdjacentHTML('beforeend', `<div class="msg user">${esc(msg)}</div>`);
       box.scrollTop = box.scrollHeight;
@@ -609,9 +802,83 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           body: JSON.stringify({message: msg})
         });
         await loadAll();
+      } catch (err) {
+        showBanner('Chat error: ' + err.message);
+      } finally {
+        btn.disabled = false; think.classList.add('hidden');
+      }
+    }
+
+    async function generateGeneralResume() {
+      const btn = document.getElementById('gen-res-btn');
+      const think = document.getElementById('resume-thinking');
+      btn.disabled = true; think.classList.remove('hidden');
+      try {
+        const res = await api('/api/resumes/generate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        showBanner('Resume saved: ' + res.file);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; think.classList.add('hidden'); }
+    }
+
+    async function generateJobResume(jobIdx, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/resumes/generate', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_index: jobIdx})
+        });
+        showBanner('Tailored resume saved: ' + res.file);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { if (btn) btn.disabled = false; }
+    }
+
+    async function openApplyModal(jobIdx) {
+      try {
+        showBanner('Preparing tailored PDF & email...');
+        const data = await api('/api/apply/prepare', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_index: jobIdx})
+        });
+        currentPrepJobIdx = jobIdx;
+        currentPrepPdf = data.pdf_path;
+        document.getElementById('modal-title').textContent = 'Review: ' + data.job_title + ' · ' + data.company;
+        document.getElementById('modal-val').textContent = 'Validation: ' + data.score + '/100 (' + (data.passed ? 'PASSED' : 'CHECK WARNINGS') + ')';
+        document.getElementById('modal-to').value = data.to_email || '';
+        document.getElementById('modal-subj').value = data.subject || '';
+        document.getElementById('modal-body').value = data.body || '';
+        document.getElementById('modal-pdf').textContent = 'Attached PDF: ' + data.pdf_file;
+        document.getElementById('apply-modal').classList.remove('hidden');
+        showBanner('');
+      } catch (err) { showBanner(err.message); }
+    }
+
+    function closeModal() {
+      document.getElementById('apply-modal').classList.add('hidden');
+    }
+
+    async function confirmSendModal() {
+      const btn = document.getElementById('modal-send-btn');
+      btn.disabled = true;
+      try {
+        const res = await api('/api/apply/send', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            job_index: currentPrepJobIdx,
+            to_email: document.getElementById('modal-to').value,
+            subject: document.getElementById('modal-subj').value,
+            body: document.getElementById('modal-body').value,
+            pdf_path: currentPrepPdf,
+          })
+        });
+        closeModal();
+        showBanner(res.message || 'Done');
+        await loadAll();
+      } catch (err) {
+        showBanner('Send blocked: ' + err.message);
       } finally {
         btn.disabled = false;
-        think.classList.add('hidden');
       }
     }
 
@@ -619,17 +886,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const idx = parseInt(document.getElementById('prep-job-select').value || '1', 10);
       const btn = document.getElementById('prep-btn');
       const think = document.getElementById('prep-thinking');
-      btn.disabled = true;
-      think.classList.remove('hidden');
+      btn.disabled = true; think.classList.remove('hidden');
       try {
         const data = await api('/api/interview', {
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({job_index: idx})
         });
-        if (data.error) {
-          document.getElementById('prep-out').innerHTML = `<div class="empty-state">${esc(data.error)}</div>`;
-          return;
-        }
         document.getElementById('prep-out').innerHTML = `
           <div class="section-title" style="margin-bottom:6px;">30-Second Pitch</div>
           <p style="margin-top:0;color:var(--text);">${esc(data.pitch || '')}</p>
@@ -639,10 +901,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <ul style="padding-left:18px;margin:0;">${(data.behavioral_questions||[]).map(q=>`<li style="margin-bottom:6px;">${esc(q)}</li>`).join('')}</ul>
           <div class="section-title" style="margin:14px 0 6px;">System Design</div>
           <p style="margin:0;color:var(--text);">${esc(data.system_design_prompt || '')}</p>`;
-      } finally {
-        btn.disabled = false;
-        think.classList.add('hidden');
-      }
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; think.classList.add('hidden'); }
     }
 
     async function sendFollowup(appId, btn) {
@@ -652,11 +912,78 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           method: 'POST', headers: {'Content-Type':'application/json'},
           body: JSON.stringify({app_id: appId})
         });
-        alert(res.message || 'Done');
+        showBanner(res.message || 'Done');
         await loadAll();
-      } finally {
-        if (btn) btn.disabled = false;
-      }
+      } catch (err) { showBanner(err.message); }
+      finally { if (btn) btn.disabled = false; }
+    }
+
+    async function saveLLM() {
+      try {
+        const res = await api('/api/settings/llm', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            provider: document.getElementById('set-llm-prov').value,
+            model: document.getElementById('set-llm-model').value,
+            api_key: document.getElementById('set-llm-key').value,
+          })
+        });
+        document.getElementById('set-llm-key').value = '';
+        showBanner(res.message);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+    }
+
+    async function testLLM() {
+      try {
+        showBanner('Testing AI connection...');
+        const res = await api('/api/settings/llm/test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        showBanner(res.message);
+      } catch (err) { showBanner(err.message); }
+    }
+
+    async function saveSMTP() {
+      try {
+        const res = await api('/api/settings/smtp', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            host: document.getElementById('set-smtp-host').value,
+            port: parseInt(document.getElementById('set-smtp-port').value || '587', 10),
+            username: document.getElementById('set-smtp-user').value,
+            password: document.getElementById('set-smtp-pass').value,
+            dry_run: document.getElementById('set-smtp-dry').checked,
+          })
+        });
+        document.getElementById('set-smtp-pass').value = '';
+        showBanner(res.message);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+    }
+
+    async function testSMTP() {
+      try {
+        showBanner('Testing SMTP login...');
+        const res = await api('/api/settings/smtp/test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+        showBanner(res.message);
+      } catch (err) { showBanner(err.message); }
+    }
+
+    async function saveProfile() {
+      try {
+        const res = await api('/api/settings/profile', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            full_name: document.getElementById('set-prof-name').value,
+            email: document.getElementById('set-prof-email').value,
+            headline: document.getElementById('set-prof-head').value,
+            experience_years: parseInt(document.getElementById('set-prof-yrs').value || '0', 10),
+            skills: document.getElementById('set-prof-skills').value.split(',').map(s => s.trim()).filter(Boolean),
+            summary: document.getElementById('set-prof-sum').value,
+          })
+        });
+        showBanner(res.message);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
     }
 
     loadAll();
@@ -676,6 +1003,99 @@ class WebAppContext:
         self.lock = threading.RLock()
 
 
+def _execute_chat_action(ctx: WebAppContext, raw_msg: str, act: Any) -> str:
+    """Execute a resolved ChatAction in the web context and return an assistant reply."""
+    if act.profile_updates:
+        p = ctx.config.profile
+        for k, v in act.profile_updates.items():
+            if k in ("full_name", "email", "phone", "location", "headline", "summary") and isinstance(v, str) and v.strip():
+                setattr(p, k, v.strip())
+            elif k == "experience_years":
+                try:
+                    p.experience_years = max(0, int(v))
+                except (TypeError, ValueError):
+                    pass
+            elif k == "skills" and isinstance(v, list):
+                p.skills = [str(x).strip() for x in v if str(x).strip()]
+            elif k == "skills_add" and isinstance(v, list):
+                for x in v:
+                    xs = str(x).strip()
+                    if xs and xs.lower() not in {s.lower() for s in p.skills}:
+                        p.skills.append(xs)
+        ctx.config.save()
+
+    action = act.action
+    if action == "resume":
+        jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+        job: Optional[JobListing] = None
+        if act.arg.isdigit() and 1 <= int(act.arg) <= len(jobs):
+            job = jobs[int(act.arg) - 1]
+        md = _run_coro(generate_tailored_resume_markdown(ctx.config.profile, job, ctx.llm))
+        pdf_path = save_resume_bundle(
+            md,
+            candidate_name=ctx.config.profile.full_name or "candidate",
+            company=job.company if job else "general",
+            role=job.title if job else "resume",
+        )
+        target = f"{job.title} at {job.company}" if job else "General Profile"
+        return f"Generated ATS-standard PDF resume for {target}: {pdf_path.name} (open it in the Resumes tab)."
+
+    if action == "for_me":
+        jobs, warnings = _run_coro(fetch_jobs_for_profile(ctx.config.profile))
+        scored = apply_fast_match(ctx.config.profile, jobs)
+        ctx.db.upsert_jobs(scored)
+        top = ", ".join(f"#{i+1} {j.title} @ {j.company} ({j.match_score}%)" for i, j in enumerate(scored[:3]))
+        return f"Scraped {len(scored)} jobs matched to your profile." + (f" Top matches: {top}" if top else "")
+
+    if action == "search":
+        q = act.arg or ctx.config.default_search_query
+        jobs, _warnings = _run_coro(fetch_latest_jobs(query=q, remote_only=ctx.config.profile.preferred_remote))
+        scored = apply_fast_match(ctx.config.profile, jobs)
+        ctx.db.upsert_jobs(scored)
+        top = ", ".join(f"#{i+1} {j.title} @ {j.company} ({j.match_score}%)" for i, j in enumerate(scored[:3]))
+        return f"Found {len(scored)} jobs for '{q}'." + (f" Top: {top}" if top else "")
+
+    if action == "jobs":
+        jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+        if not jobs:
+            return "No jobs cached yet. Try 'find jobs for me' or use the Jobs tab."
+        lines = [f"#{i+1} {j.title} at {j.company} ({j.match_score}%)" for i, j in enumerate(jobs[:6])]
+        return "Top loaded jobs:\n" + "\n".join(lines)
+
+    if action in ("tracker", "pipeline", "analytics"):
+        a = ctx.db.get_analytics()
+        return (
+            f"Analytics: {a['total_jobs']} cached jobs, {a['total_apps']} applications, "
+            f"{a['interviews']} interviews, {a['response_rate_pct']}% response rate, "
+            f"{a['avg_applied_match_score']}% avg match."
+        )
+
+    if action == "interview":
+        jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+        if not jobs:
+            return "No jobs loaded yet. Search jobs first, then run interview prep."
+        idx = (int(act.arg) - 1) if act.arg.isdigit() else 0
+        job = jobs[max(0, min(idx, len(jobs) - 1))]
+        prep = _run_coro(generate_interview_prep(ctx.config.profile, job, ctx.llm))
+        ctx.db.save_interview_session(job.id, job.title, job.company, prep)
+        qs = "\n".join(f"- {q}" for q in prep["technical_questions"][:3])
+        return f"Interview prep for {job.title} @ {job.company}:\nPitch: {prep['pitch']}\nTechnical:\n{qs}"
+
+    if action in ("keys", "smtp", "profile"):
+        return f"Open the Settings tab above to configure your {action.upper()} settings directly."
+
+    if action in ("apply", "bulk", "custom_apply", "validate"):
+        return "Open the Jobs tab and click 'Prepare & Review Email' on any role to tailor your PDF, edit the email, and send safely."
+
+    if act.reply:
+        return act.reply
+
+    return (
+        "I can help you search jobs ('find jobs for me'), generate resumes ('generate resume'), "
+        "check analytics ('show analytics'), or prep for interviews. You can also configure AI keys in Settings."
+    )
+
+
 def dispatch_web_request(
     ctx: WebAppContext,
     method: str,
@@ -683,103 +1103,312 @@ def dispatch_web_request(
     body: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, str, Any]:
     """Pure request dispatcher shared by HTTP handler and in-process tests."""
-    clean_path = urlparse(path).path
-    if method == "GET":
-        if clean_path == "/":
-            return 200, "text/html; charset=utf-8", DASHBOARD_HTML
-        if clean_path == "/api/health":
-            return 200, "application/json; charset=utf-8", {"app": __app_name__, "version": __version__, "status": "ok"}
-        if clean_path == "/api/analytics":
-            return 200, "application/json; charset=utf-8", ctx.db.get_analytics()
-        if clean_path == "/api/jobs":
-            jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
-            enriched = []
-            for j in jobs:
-                m = compute_fast_match(ctx.config.profile, j)
-                d = j.to_dict()
-                d["experience_fit"] = m.experience_fit
-                d["salary_fit"] = m.salary_fit
-                d["skill_evidence"] = m.skill_evidence
-                enriched.append(d)
-            return 200, "application/json; charset=utf-8", enriched
-        if clean_path == "/api/applications":
-            apps = [
-                {
-                    "id": a.id,
-                    "job_id": a.job_id,
-                    "job_title": a.job_title,
-                    "company": a.company,
-                    "apply_email": a.apply_email,
-                    "match_score": a.match_score,
-                    "status": a.status,
-                    "updated_at": a.updated_at,
-                }
-                for a in ctx.db.list_applications()
-            ]
-            return 200, "application/json; charset=utf-8", apps
-        if clean_path == "/api/chat/history":
-            return 200, "application/json; charset=utf-8", ctx.db.get_chat_history(limit=30)
-        if clean_path == "/api/followups":
-            cands = [
-                {
-                    "id": a.id,
-                    "job_title": a.job_title,
-                    "company": a.company,
-                    "apply_email": a.apply_email,
-                    "status": a.status,
-                }
-                for a in ctx.db.list_followup_candidates(days_old=0)
-            ]
-            return 200, "application/json; charset=utf-8", cands
-        return 404, "application/json; charset=utf-8", {"error": "Not found"}
+    parsed = urlparse(path)
+    clean_path = parsed.path
 
-    if method == "POST":
-        data = body or {}
-        if clean_path == "/api/applications/status":
-            app_id = int(data.get("id", 0))
-            status = str(data.get("status", "")).strip()
-            if app_id and status:
-                ctx.db.update_application_status(app_id, status)
-                return 200, "application/json; charset=utf-8", {"ok": True}
-            return 400, "application/json; charset=utf-8", {"ok": False, "error": "id and status required"}
-        if clean_path == "/api/search":
-            q = str(data.get("query", "python")).strip() or "python"
-            jobs, warnings = asyncio.run(fetch_latest_jobs(query=q, remote_only=ctx.config.profile.preferred_remote))
-            scored = apply_fast_match(ctx.config.profile, jobs)
-            ctx.db.upsert_jobs(scored)
-            return 200, "application/json; charset=utf-8", {"count": len(scored), "warnings": warnings}
-        if clean_path == "/api/chat":
-            msg = str(data.get("message", "")).strip()
-            if not msg:
-                return 400, "application/json; charset=utf-8", {"error": "Empty message"}
-            ctx.db.add_chat_message("user", msg)
-            jobs = ctx.db.list_jobs()
-            hist = ctx.db.get_chat_history(limit=12)
-            act = asyncio.run(route_chat_message(msg, ctx.llm, profile=ctx.config.profile, jobs=jobs, history=hist))
-            if act.reply:
-                ctx.db.add_chat_message("assistant", act.reply, action=act.action)
-            return 200, "application/json; charset=utf-8", {"action": act.action, "reply": act.reply, "suggestions": act.suggestions}
-        if clean_path == "/api/interview":
-            idx = max(1, int(data.get("job_index", 1))) - 1
-            jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
-            if idx >= len(jobs):
-                return 404, "application/json; charset=utf-8", {"error": "Job not found"}
-            job = jobs[idx]
-            prep = asyncio.run(generate_interview_prep(ctx.config.profile, job, ctx.llm))
-            ctx.db.save_interview_session(job.id, job.title, job.company, prep)
-            return 200, "application/json; charset=utf-8", prep
-        if clean_path == "/api/followups/send":
-            app_id = int(data.get("app_id", 0))
-            apps = [a for a in ctx.db.list_applications() if a.id == app_id]
-            if not apps:
-                return 404, "application/json; charset=utf-8", {"ok": False, "message": "Application not found"}
-            app = apps[0]
-            subj, fbody = asyncio.run(draft_followup_email(ctx.config.profile, app, ctx.llm))
-            ok, message = send_followup_email(ctx.config.smtp, app, subj, fbody, ctx.config.profile, ctx.db)
-            return 200, "application/json; charset=utf-8", {"ok": ok, "message": message}
-        return 404, "application/json; charset=utf-8", {"error": "Not found"}
+    try:
+        if method == "GET":
+            if clean_path == "/":
+                return 200, "text/html; charset=utf-8", DASHBOARD_HTML
+            if clean_path == "/api/health":
+                return 200, "application/json; charset=utf-8", {"app": __app_name__, "version": __version__, "status": "ok"}
+            if clean_path == "/api/analytics":
+                return 200, "application/json; charset=utf-8", ctx.db.get_analytics()
+            if clean_path == "/api/jobs":
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                enriched = []
+                for j in jobs:
+                    m = compute_fast_match(ctx.config.profile, j)
+                    d = j.to_dict()
+                    d["experience_fit"] = m.experience_fit
+                    d["salary_fit"] = m.salary_fit
+                    d["skill_evidence"] = m.skill_evidence
+                    enriched.append(d)
+                return 200, "application/json; charset=utf-8", enriched
+            if clean_path == "/api/applications":
+                apps = [
+                    {
+                        "id": a.id,
+                        "job_id": a.job_id,
+                        "job_title": a.job_title,
+                        "company": a.company,
+                        "apply_email": a.apply_email,
+                        "match_score": a.match_score,
+                        "status": a.status,
+                        "updated_at": a.updated_at,
+                    }
+                    for a in ctx.db.list_applications()
+                ]
+                return 200, "application/json; charset=utf-8", apps
+            if clean_path == "/api/chat/history":
+                return 200, "application/json; charset=utf-8", ctx.db.get_chat_history(limit=40)
+            if clean_path == "/api/followups":
+                cands = [
+                    {
+                        "id": a.id,
+                        "job_title": a.job_title,
+                        "company": a.company,
+                        "apply_email": a.apply_email,
+                        "status": a.status,
+                    }
+                    for a in ctx.db.list_followup_candidates(days_old=0)
+                ]
+                return 200, "application/json; charset=utf-8", cands
+            if clean_path == "/api/resumes":
+                res_dir = get_resumes_dir()
+                files = sorted(res_dir.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
+                out = [
+                    {
+                        "name": f.name,
+                        "size_kb": round(f.stat().st_size / 1024, 1),
+                        "updated_at": f.stat().st_mtime,
+                    }
+                    for f in files
+                ]
+                return 200, "application/json; charset=utf-8", out
+            if clean_path == "/api/resumes/download":
+                qs = parse_qs(parsed.query)
+                fname = unquote((qs.get("file") or [""])[0])
+                safe_name = Path(fname).name
+                target = get_resumes_dir() / safe_name
+                if not safe_name or not target.exists() or target.suffix.lower() != ".pdf":
+                    return 404, "application/json; charset=utf-8", {"error": "PDF not found"}
+                return 200, "application/pdf", target.read_bytes()
+            if clean_path == "/api/settings":
+                prov = ctx.config.llm.provider
+                return 200, "application/json; charset=utf-8", {
+                    "llm": {
+                        "provider": prov,
+                        "model": ctx.config.active_model(prov),
+                        "key_masked": mask_secret(ctx.config.active_api_key(prov)),
+                        "ready": ctx.llm.is_ready(),
+                    },
+                    "smtp": {
+                        "host": ctx.config.smtp.host,
+                        "port": ctx.config.smtp.port,
+                        "username": ctx.config.smtp.username,
+                        "dry_run": ctx.config.smtp.dry_run,
+                    },
+                    "profile": ctx.config.profile.to_dict(),
+                }
+            return 404, "application/json; charset=utf-8", {"error": "Not found"}
 
-    return 405, "application/json; charset=utf-8", {"error": "Method not allowed"}
+        if method == "POST":
+            data = body or {}
+            if clean_path == "/api/applications/status":
+                app_id = int(data.get("id", 0))
+                status = str(data.get("status", "")).strip()
+                if app_id and status:
+                    ctx.db.update_application_status(app_id, status)
+                    return 200, "application/json; charset=utf-8", {"ok": True}
+                return 400, "application/json; charset=utf-8", {"error": "id and status required"}
+
+            if clean_path == "/api/search":
+                q = str(data.get("query", "python")).strip() or "python"
+                jobs, warnings = _run_coro(fetch_latest_jobs(query=q, remote_only=ctx.config.profile.preferred_remote))
+                scored = apply_fast_match(ctx.config.profile, jobs)
+                ctx.db.upsert_jobs(scored)
+                return 200, "application/json; charset=utf-8", {"count": len(scored), "warnings": warnings}
+
+            if clean_path == "/api/for-me":
+                jobs, warnings = _run_coro(fetch_jobs_for_profile(ctx.config.profile))
+                scored = apply_fast_match(ctx.config.profile, jobs)
+                ctx.db.upsert_jobs(scored)
+                return 200, "application/json; charset=utf-8", {"count": len(scored), "warnings": warnings}
+
+            if clean_path == "/api/chat":
+                msg = str(data.get("message", "")).strip()
+                if not msg:
+                    return 400, "application/json; charset=utf-8", {"error": "Empty message"}
+                ctx.db.add_chat_message("user", msg)
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                hist = ctx.db.get_chat_history(limit=12)
+                act = _run_coro(route_chat_message(msg, ctx.llm, profile=ctx.config.profile, jobs=jobs, history=hist))
+                reply_text = _execute_chat_action(ctx, msg, act)
+                ctx.db.add_chat_message("assistant", reply_text, action=act.action)
+                return 200, "application/json; charset=utf-8", {
+                    "action": act.action,
+                    "reply": reply_text,
+                    "suggestions": act.suggestions,
+                }
+
+            if clean_path == "/api/resumes/generate":
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                job: Optional[JobListing] = None
+                if data.get("job_index"):
+                    idx = int(data["job_index"]) - 1
+                    if 0 <= idx < len(jobs):
+                        job = jobs[idx]
+                md = _run_coro(generate_tailored_resume_markdown(ctx.config.profile, job, ctx.llm))
+                pdf_path = save_resume_bundle(
+                    md,
+                    candidate_name=ctx.config.profile.full_name or "candidate",
+                    company=job.company if job else "general",
+                    role=job.title if job else "resume",
+                )
+                return 200, "application/json; charset=utf-8", {"ok": True, "file": pdf_path.name, "path": str(pdf_path)}
+
+            if clean_path == "/api/apply/prepare":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "Job not found"}
+                job = jobs[idx]
+                md = _run_coro(generate_tailored_resume_markdown(ctx.config.profile, job, ctx.llm))
+                pdf_path = save_resume_bundle(
+                    md,
+                    candidate_name=ctx.config.profile.full_name or "candidate",
+                    company=job.company,
+                    role=job.title,
+                )
+                cover = _run_coro(generate_cover_letter(ctx.config.profile, job, ctx.llm))
+                cand = ctx.config.profile.full_name.strip()
+                subject = f"Application for {job.title} - {cand}" if cand else f"Application for {job.title}"
+                report = validate_application(
+                    profile=ctx.config.profile,
+                    job=job,
+                    resume_md=md,
+                    cover_letter=cover,
+                    subject=subject,
+                    to_email=job.apply_email or "web@apply.local",
+                    pdf_path=pdf_path,
+                )
+                return 200, "application/json; charset=utf-8", {
+                    "job_title": job.title,
+                    "company": job.company,
+                    "to_email": job.apply_email,
+                    "subject": subject,
+                    "body": cover,
+                    "pdf_path": str(pdf_path),
+                    "pdf_file": pdf_path.name,
+                    "score": report.total_score,
+                    "passed": report.passed,
+                }
+
+            if clean_path == "/api/apply/send":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "Job not found"}
+                job = jobs[idx]
+                to_email = str(data.get("to_email", "")).strip()
+                subject = str(data.get("subject", "")).strip()
+                ebody = str(data.get("body", "")).strip()
+                pdf_path = Path(str(data.get("pdf_path", "")))
+                placeholders = find_placeholders(f"{subject}\n{ebody}")
+                if placeholders:
+                    return 400, "application/json; charset=utf-8", {
+                        "error": f"Placeholders found: {', '.join(placeholders[:4])}"
+                    }
+                dup = ctx.db.has_applied(job_id=job.id, apply_email=to_email, company=job.company, title=job.title)
+                if dup:
+                    return 400, "application/json; charset=utf-8", {
+                        "error": f"Already applied to {job.title} @ {job.company} ({dup.status})"
+                    }
+                if to_email:
+                    ok, msg = send_application_email(
+                        smtp_cfg=ctx.config.smtp,
+                        to_email=to_email,
+                        subject=subject,
+                        body=ebody,
+                        attachment_path=pdf_path if pdf_path.exists() else None,
+                        candidate_name=ctx.config.profile.full_name,
+                        candidate_email=ctx.config.profile.email,
+                    )
+                    if not ok:
+                        return 400, "application/json; charset=utf-8", {"error": msg}
+                    status = "Dry-Run" if ctx.config.smtp.dry_run else "Emailed"
+                else:
+                    msg = "Saved to tracker (no recipient email)."
+                    status = "Saved"
+                ctx.db.record_application(
+                    ApplicationRecord(
+                        job_id=job.id,
+                        job_title=job.title,
+                        company=job.company,
+                        apply_email=to_email,
+                        apply_url=job.url,
+                        match_score=job.match_score,
+                        status=status,
+                        resume_path=str(pdf_path),
+                        cover_letter=ebody,
+                        notes=msg,
+                    )
+                )
+                return 200, "application/json; charset=utf-8", {"ok": True, "message": msg}
+
+            if clean_path == "/api/interview":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "No jobs loaded. Search jobs first."}
+                job = jobs[idx]
+                prep = _run_coro(generate_interview_prep(ctx.config.profile, job, ctx.llm))
+                ctx.db.save_interview_session(job.id, job.title, job.company, prep)
+                return 200, "application/json; charset=utf-8", prep
+
+            if clean_path == "/api/followups/send":
+                app_id = int(data.get("app_id", 0))
+                apps = [a for a in ctx.db.list_applications() if a.id == app_id]
+                if not apps:
+                    return 404, "application/json; charset=utf-8", {"error": "Application not found"}
+                app = apps[0]
+                subj, fbody = _run_coro(draft_followup_email(ctx.config.profile, app, ctx.llm))
+                ok, message = send_followup_email(ctx.config.smtp, app, subj, fbody, ctx.config.profile, ctx.db)
+                return (200 if ok else 400), "application/json; charset=utf-8", {"ok": ok, "message": message}
+
+            if clean_path == "/api/settings/llm":
+                prov = str(data.get("provider", ctx.config.llm.provider)).strip().lower()
+                ctx.config.llm.provider = prov
+                model = str(data.get("model", "")).strip()
+                if model:
+                    ctx.config.llm.models[prov] = model
+                elif prov not in ctx.config.llm.models:
+                    ctx.config.llm.models[prov] = PROVIDER_DEFAULTS.get(prov, "gpt-4o-mini")
+                key = str(data.get("api_key", "")).strip()
+                if key:
+                    ctx.config.llm.api_keys[prov] = key
+                ctx.config.save()
+                ctx.llm = LLMClient(ctx.config)
+                return 200, "application/json; charset=utf-8", {"ok": True, "message": f"Saved AI provider ({prov})."}
+
+            if clean_path == "/api/settings/llm/test":
+                ok, msg = _run_coro(ctx.llm.test_connection())
+                return (200 if ok else 400), "application/json; charset=utf-8", {"ok": ok, "message": msg}
+
+            if clean_path == "/api/settings/smtp":
+                ctx.config.smtp.host = str(data.get("host", ctx.config.smtp.host)).strip()
+                ctx.config.smtp.port = int(data.get("port", ctx.config.smtp.port))
+                ctx.config.smtp.username = str(data.get("username", ctx.config.smtp.username)).strip()
+                pw = str(data.get("password", "")).strip()
+                if pw:
+                    ctx.config.smtp.password = pw
+                ctx.config.smtp.dry_run = bool(data.get("dry_run", ctx.config.smtp.dry_run))
+                ctx.config.save()
+                return 200, "application/json; charset=utf-8", {"ok": True, "message": "Saved SMTP settings."}
+
+            if clean_path == "/api/settings/smtp/test":
+                ok, msg = test_smtp_connection(ctx.config.smtp)
+                return (200 if ok else 400), "application/json; charset=utf-8", {"ok": ok, "message": msg}
+
+            if clean_path == "/api/settings/profile":
+                p = ctx.config.profile
+                p.full_name = str(data.get("full_name", p.full_name)).strip()
+                p.email = str(data.get("email", p.email)).strip()
+                p.headline = str(data.get("headline", p.headline)).strip()
+                p.experience_years = max(0, int(data.get("experience_years", p.experience_years)))
+                if isinstance(data.get("skills"), list):
+                    p.skills = [str(s).strip() for s in data["skills"] if str(s).strip()]
+                p.summary = str(data.get("summary", p.summary)).strip()
+                ctx.config.save()
+                return 200, "application/json; charset=utf-8", {"ok": True, "message": "Saved candidate profile."}
+
+            return 404, "application/json; charset=utf-8", {"error": "Not found"}
+
+        return 405, "application/json; charset=utf-8", {"error": "Method not allowed"}
+    except Exception as exc:
+        logger.error(f"Web API error on {method} {clean_path}: {exc}", exc_info=True)
+        return 500, "application/json; charset=utf-8", {"error": str(exc)}
 
 
 def _make_handler(ctx: WebAppContext):
@@ -788,7 +1417,12 @@ def _make_handler(ctx: WebAppContext):
             logger.info(format % args)
 
         def _send_response(self, status: int, content_type: str, payload: Any) -> None:
-            raw = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            if isinstance(payload, bytes):
+                raw = payload
+            elif isinstance(payload, str):
+                raw = payload.encode("utf-8")
+            else:
+                raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))

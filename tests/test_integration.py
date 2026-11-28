@@ -215,4 +215,13 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
     )
     assert status == 200 and res["ok"] is True
     assert db.list_applications()[0].status == "Interview"
+
+    # Web chat executing "generate resume" and persisting assistant reply
+    status, _ct, chat_res = dispatch_web_request(ctx, "POST", "/api/chat", {"message": "generate resume"})
+    assert status == 200
+    assert chat_res["action"] == "resume"
+    assert "Generated ATS-standard PDF resume" in chat_res["reply"]
+
+    status, _ct, res_list = dispatch_web_request(ctx, "GET", "/api/resumes")
+    assert status == 200 and len(res_list) >= 1
     db.close()
