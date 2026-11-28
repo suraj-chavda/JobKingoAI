@@ -35,5 +35,18 @@ def test_cli_shell_commands(tmp_path: Path, monkeypatch) -> None:
     assert shell.handle_line("/tracker") is True
     assert shell.handle_line("/resume 1") is True
     assert len(list((tmp_path / "resumes").glob("*.pdf"))) == 1
+
+    # Profile update & chat history persistence
+    shell._apply_profile_updates({"skills_add": ["Docker"], "location": "Bengaluru"})
+    assert "Docker" in shell.config.profile.skills
+    assert shell.config.profile.location == "Bengaluru"
+
+    shell.db.add_chat_message("user", "hi")
+    shell.db.add_chat_message("assistant", "hello")
+    assert len(shell.db.get_chat_history()) == 2
+    assert shell.handle_line("/history") is True
+    assert shell.handle_line("/clear") is True
+    assert len(shell.db.get_chat_history()) == 0
+
     assert shell.handle_line("/exit") is False
     db.close()

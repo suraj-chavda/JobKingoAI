@@ -72,6 +72,15 @@ class JobDatabase:
                 category TEXT NOT NULL,
                 message TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL DEFAULT 'default',
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                action TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
         self._conn.commit()
@@ -271,3 +280,55 @@ class JobDatabase:
             "emailed": int(emailed),
             "interviews": int(interviews),
         }
+
+    def add_chat_message(
+        self,
+        role: str,
+        content: str,
+        action: str = "",
+        session_id: str = "default",
+    ) -> int:
+        """Persist a chat turn (user or assistant) to SQLite."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """
+            INSERT INTO chat_messages (session_id, role, content, action, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, role, content, action, _utc_now()),
+        )
+        self._conn.commit()
+        return int(cur.lastrowid)
+
+    def get_chat_history(
+        self,
+        limit: int = 20,
+        session_id: str = "default",
+    ) -> List[Dict[str, str]]:
+        """Return recent chat messages in chronological order."""
+        cur = self._conn.cursor()
+        rows = cur.execute(
+            """
+            SELECT role, content, action, created_at
+            FROM chat_messages
+            WHERE session_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (session_id, limit),
+        ).fetchall()
+        return [
+            {
+                "role": r["role"],
+                "content": r["content"],
+                "action": r["action"] or "",
+                "created_at": r["created_at"],
+            }
+            for r in reversed(rows)
+        ]
+
+    def clear_chat_history(self, session_id: str = "default") -> None:
+        """Clear stored chat history for a session."""
+        cur = self._conn.cursor()
+        cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+        self._conn.commit()

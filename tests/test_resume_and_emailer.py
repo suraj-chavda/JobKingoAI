@@ -65,3 +65,13 @@ async def test_resume_pdf_and_dry_run_email(tmp_path: Path, monkeypatch) -> None
     assert "Dry-Run preview saved" in msg
     outbox_files = list((tmp_path / "outbox").glob("*.eml"))
     assert len(outbox_files) == 1
+
+    # Placeholders must always be blocked before sending
+    ok_bad, msg_bad = send_application_email(
+        smtp_cfg=smtp,
+        to_email="careers@deeptech.io",
+        subject="Application for [Role]",
+        body="Hi [Company], I am [Your Name].",
+    )
+    assert ok_bad is False
+    assert "placeholder" in msg_bad.lower()

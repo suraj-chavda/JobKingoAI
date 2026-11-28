@@ -14,6 +14,7 @@ from typing import Optional, Tuple
 
 from jobkingoai.config import get_outbox_dir
 from jobkingoai.models import SMTPConfig
+from jobkingoai.validator import find_placeholders
 
 
 def _build_message(
@@ -74,6 +75,13 @@ def send_application_email(
     """Send an application email via SMTP, or save to Dry-Run outbox when dry_run=True."""
     if not to_email or "@" not in to_email:
         return False, "Invalid or missing company email address."
+
+    placeholders = find_placeholders(f"{subject}\n{body}")
+    if placeholders:
+        return (
+            False,
+            f"Blocked: email contains unresolved placeholder(s): {', '.join(placeholders[:5])}",
+        )
 
     msg = _build_message(
         smtp_cfg=smtp_cfg,

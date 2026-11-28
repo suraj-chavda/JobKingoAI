@@ -31,6 +31,7 @@ class LLMClient:
         prompt: str,
         system_prompt: str = "You are a helpful AI career and job-search assistant.",
         json_mode: bool = False,
+        messages: Optional[list[Dict[str, str]]] = None,
     ) -> str:
         """Send a completion request to the configured LLM provider."""
         prov = self.config.llm.provider.lower()
@@ -40,15 +41,21 @@ class LLMClient:
 
         if prov != "ollama" and not api_key:
             raise LLMError(
-                f"No API key configured for '{prov}'. Open Settings (7) or run `jobkingoai config`."
+                f"No API key configured for '{prov}'. Run /keys in chat or `jobkingoai keys`."
             )
+
+        conv_messages = list(messages) if messages else []
+        if prompt:
+            conv_messages.append({"role": "user", "content": prompt})
+        if not conv_messages:
+            raise LLMError("Cannot send an empty prompt to the LLM.")
 
         if prov in ("openai", "groq", "ollama", "custom"):
             return await self._openai_compatible(
                 prov=prov,
                 model=model,
                 api_key=api_key,
-                prompt=prompt,
+                messages=conv_messages,
                 system_prompt=system_prompt,
                 temperature=temp,
                 json_mode=json_mode,
@@ -57,7 +64,7 @@ class LLMClient:
             return await self._gemini(
                 model=model,
                 api_key=api_key,
-                prompt=prompt,
+                messages=conv_messages,
                 system_prompt=system_prompt,
                 temperature=temp,
                 json_mode=json_mode,
@@ -66,7 +73,7 @@ class LLMClient:
             return await self._anthropic(
                 model=model,
                 api_key=api_key,
-                prompt=prompt,
+                messages=conv_messages,
                 system_prompt=system_prompt,
                 temperature=temp,
             )
@@ -88,7 +95,7 @@ class LLMClient:
         prov: str,
         model: str,
         api_key: str,
-        prompt: str,
+        messages: list[Dict[str, str]],
         system_prompt: str,
         temperature: float,
         json_mode: bool,
@@ -107,10 +114,7 @@ class LLMClient:
         payload: Dict[str, Any] = {
             "model": model,
             "temperature": temperature,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": [{"role": "system", "content": system_prompt}, *messages],
         }
         if json_mode and prov in ("openai", "groq"):
             payload["response_format"] = {"type": "json_object"}
@@ -129,7 +133,7 @@ class LLMClient:
         self,
         model: str,
         api_key: str,
-        prompt: str,
+        messages: list[Dict[str, str]],
         system_prompt: str,
         temperature: float,
         json_mode: bool,
@@ -142,9 +146,16 @@ class LLMClient:
         if json_mode:
             gen_config["responseMimeType"] = "application/json"
 
+        contents = [
+            {
+                "role": "model" if m.get("role") == "assistant" else "user",
+                "parts": [{"text": m.get("content", "")}],
+            }
+            for m in messages
+        ]
         payload: Dict[str, Any] = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "contents": contents,
             "generationConfig": gen_config,
         }
         async with httpx.AsyncClient(timeout=self.timeout) as client:
@@ -162,7 +173,7 @@ class LLMClient:
         self,
         model: str,
         api_key: str,
-        prompt: str,
+        messages: list[Dict[str, str]],
         system_prompt: str,
         temperature: float,
     ) -> str:
@@ -172,12 +183,19 @@ class LLMClient:
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
+        formatted = [
+            {
+                "role": "assistant" if m.get("role") == "assistant" else "user",
+                "content": m.get("content", ""),
+            }
+            for m in messages
+        ]
         payload = {
             "model": model,
             "max_tokens": 4096,
             "temperature": temperature,
             "system": system_prompt,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": formatted,
         }
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = await client.post(url, headers=headers, json=payload)

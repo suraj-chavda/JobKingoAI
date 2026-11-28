@@ -6,8 +6,9 @@ import asyncio
 import shlex
 import time
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from rich.console import Console
 from rich.panel import Panel
@@ -30,9 +31,22 @@ from jobkingoai.resume_gen import (
     parse_resume_to_profile,
     save_resume_bundle,
 )
-from jobkingoai.validator import ValidationReport, validate_application
+from jobkingoai.validator import ValidationReport, find_placeholders, validate_application
 
 console = Console()
+
+
+@dataclass
+class PreparedApplication:
+    """Prepared application bundle ready for user review, editing, and sending."""
+
+    job: JobListing
+    to_email: str
+    subject: str
+    body: str
+    resume_md: str
+    pdf_path: Path
+    report: ValidationReport
 
 
 class JobKingoAIShell:
@@ -89,9 +103,12 @@ class JobKingoAIShell:
             ("/view <#>", "Read job # details, matched/missing skills, and run AI Deep Match"),
             ("/validate <#>", "Run pre-send Rule Validation Rubric on job # before applying"),
             ("/resume [#]", "Generate tailored IIT-style B&W PDF resume (for job # or general)"),
-            ("/apply <#>", "Auto-apply to a single job (tailor PDF + email company)"),
-            ("/bulk <1,2,3 | top>", "Bulk apply to multiple jobs or all 70%+ matches"),
+            ("/apply <#>", "Auto-apply to a single job (tailor PDF + review/edit + email)"),
+            ("/mail <email>", "Tailor resume & email for an existing recruiter/company email"),
+            ("/bulk <1,2,3 | top>", "Prepare, review/modify, and bulk apply to jobs"),
             ("/tracker", "View your applied / emailed / saved jobs and update status"),
+            ("/history", "Show recent saved chat conversation"),
+            ("/clear", "Clear saved chat conversation history"),
             ("/help", "Show this command list"),
             ("/exit", "Quit JobKingoAI"),
         ]
@@ -134,6 +151,11 @@ class JobKingoAIShell:
         if cmd in ("exit", "quit", "q"):
             console.print("Bye.")
             return False
+
+        is_slash = raw.lstrip().startswith("/")
+        if not is_slash:
+            self.db.add_chat_message("user", raw)
+
         if cmd in ("help", "?"):
             self.print_help()
         elif cmd == "keys":
@@ -142,6 +164,12 @@ class JobKingoAIShell:
             self.cmd_smtp()
         elif cmd == "profile":
             self.cmd_profile()
+        elif cmd == "history":
+            self.cmd_history()
+        elif cmd == "clear":
+            self.cmd_clear()
+        elif cmd in ("mail", "custom-apply"):
+            self.cmd_custom_apply(args[0] if args else "", " ".join(args[1:]))
         elif cmd in ("search", "s", "fetch"):
             if args:
                 self.cmd_search(" ".join(args))
@@ -169,8 +197,28 @@ class JobKingoAIShell:
         elif cmd.isdigit():
             self.cmd_view(cmd)
         else:
-            # Chat-first natural language routing
-            act = asyncio.run(route_chat_message(raw, self.llm))
+            # Chat-first natural language routing with conversation memory
+            history = self.db.get_chat_history(limit=12)
+            with console.status("Thinking...") if self.llm.is_ready() else console.status("Routing..."):
+                act = asyncio.run(
+                    route_chat_message(
+                        raw,
+                        self.llm,
+                        profile=self.config.profile,
+                        jobs=self.jobs,
+                        history=history,
+                    )
+                )
+            if act.profile_updates:
+                self._apply_profile_updates(act.profile_updates)
+
+            if act.reply:
+                console.print(f"\n[bold cyan]AI:[/] {act.reply}")
+                self.db.add_chat_message("assistant", act.reply, action=act.action)
+
+            if act.suggestions:
+                console.print("[dim]Next suggestions: " + " | ".join(act.suggestions) + "[/]")
+
             dispatch = {
                 "for_me": lambda: self.cmd_for_me(),
                 "search": lambda: self.cmd_search(act.arg or self.config.default_search_query),
@@ -180,16 +228,23 @@ class JobKingoAIShell:
                 "resume": lambda: self.cmd_resume(act.arg),
                 "apply": lambda: self.cmd_apply(act.arg),
                 "bulk": lambda: self.cmd_bulk(act.arg),
+                "custom_apply": lambda: self.cmd_custom_apply(
+                    act.custom_email or act.arg, act.custom_context or raw
+                ),
                 "tracker": lambda: self.cmd_tracker(),
                 "profile": lambda: self.cmd_profile(),
                 "keys": lambda: self.cmd_keys(),
                 "smtp": lambda: self.cmd_smtp(),
+                "history": lambda: self.cmd_history(),
+                "clear": lambda: self.cmd_clear(),
                 "help": lambda: self.print_help(),
             }
             if act.action in dispatch:
                 dispatch[act.action]()
-            else:
-                console.print(act.reply or "Type /help to see commands.")
+            elif not act.reply:
+                fallback = "Type /help to see commands."
+                console.print(fallback)
+                self.db.add_chat_message("assistant", fallback, action="reply")
         return True
 
     # --- Commands ---
@@ -502,35 +557,88 @@ class JobKingoAIShell:
             self.config.save()
             apply_fast_match(p, [job])
 
-    def cmd_apply(self, num_str: str) -> None:
-        job = self._get_job_by_num(num_str)
-        if not job:
+    def _apply_profile_updates(self, updates: Dict[str, Any]) -> None:
+        """Merge extracted profile fields from natural chat into config and save."""
+        p = self.config.profile
+        changed_fields: List[str] = []
+
+        for key in ("full_name", "email", "phone", "location", "headline", "summary"):
+            val = updates.get(key)
+            if isinstance(val, str) and val.strip():
+                setattr(p, key, val.strip())
+                changed_fields.append(key)
+
+        if "experience_years" in updates:
+            try:
+                yrs = int(updates["experience_years"])
+                if yrs >= 0:
+                    p.experience_years = yrs
+                    changed_fields.append("experience_years")
+            except (TypeError, ValueError):
+                pass
+
+        if isinstance(updates.get("github_url"), str) and updates["github_url"].strip():
+            p.github_url = self._normalize_social_url(updates["github_url"], "https://github.com/")
+            changed_fields.append("github_url")
+        if isinstance(updates.get("linkedin_url"), str) and updates["linkedin_url"].strip():
+            p.linkedin_url = self._normalize_social_url(updates["linkedin_url"], "https://linkedin.com/in/")
+            changed_fields.append("linkedin_url")
+
+        if isinstance(updates.get("skills"), list):
+            cleaned = [str(s).strip() for s in updates["skills"] if str(s).strip()]
+            if cleaned:
+                p.skills = cleaned
+                changed_fields.append("skills")
+        if isinstance(updates.get("skills_add"), list):
+            added = False
+            for s in updates["skills_add"]:
+                s_clean = str(s).strip()
+                if s_clean and s_clean.lower() not in {x.lower() for x in p.skills}:
+                    p.skills.append(s_clean)
+                    added = True
+            if added:
+                changed_fields.append("skills")
+
+        if isinstance(updates.get("target_roles"), list):
+            roles = [str(r).strip() for r in updates["target_roles"] if str(r).strip()]
+            if roles:
+                p.target_roles = roles
+                changed_fields.append("target_roles")
+
+        if changed_fields:
+            if not p.summary.strip() and p.skills:
+                p.summary = self._smart_summary(p)
+            self.config.save()
+            if self.jobs:
+                self.jobs = apply_fast_match(p, self.jobs)
+                self.db.upsert_jobs(self.jobs)
+            console.print(f"[green]Updated profile:[/] {', '.join(dict.fromkeys(changed_fields))}")
+
+    def cmd_history(self) -> None:
+        history = self.db.get_chat_history(limit=20)
+        if not history:
+            console.print("[dim]No saved conversation history yet.[/]")
             return
-        console.print(f"\n[bold cyan]Auto-Apply:[/] {job.title} at {job.company}")
-        mode = "DRY-RUN (saves .eml preview)" if self.config.smtp.dry_run else "LIVE SMTP"
-        console.print(f"Mailer mode: [yellow]{mode}[/]")
+        for msg in history:
+            who = "[bold cyan]You[/]" if msg["role"] == "user" else "[bold green]AI[/]"
+            console.print(f"{who} [dim]({msg['created_at'][:16]})[/]: {msg['content']}")
 
-        self._ask_missing_for_job(job)
-        if not job.apply_email and job.url:
-            with console.status("Scraping job page for company email / direct apply URL..."):
-                email, url = asyncio.run(scrape_company_contact(job))
-                if email:
-                    self.db.upsert_jobs([job])
-                    console.print(f"[green]Found company email:[/] {email}")
-                elif url:
-                    console.print(f"[dim]Direct apply URL:[/] {url}")
-        to_email = Prompt.ask("Company Email (leave blank to save for web apply)", default=job.apply_email)
-        with console.status("Generating tailored PDF resume & cover letter..."):
-            md = asyncio.run(generate_tailored_resume_markdown(self.config.profile, job, self.llm))
-            pdf_path = save_resume_bundle(
-                md,
-                candidate_name=self.config.profile.full_name or "candidate",
-                company=job.company,
-                role=job.title,
-            )
-            cover = asyncio.run(generate_cover_letter(self.config.profile, job, self.llm))
-            subject = f"Application for {job.title} - {self.config.profile.full_name or 'Candidate'}"
+    def cmd_clear(self) -> None:
+        self.db.clear_chat_history()
+        console.print("[green]Conversation history cleared.[/]")
 
+    def _prepare_application(self, job: JobListing, to_email: str) -> PreparedApplication:
+        """Generate tailored PDF, cover letter, subject, and validation report."""
+        md = asyncio.run(generate_tailored_resume_markdown(self.config.profile, job, self.llm))
+        pdf_path = save_resume_bundle(
+            md,
+            candidate_name=self.config.profile.full_name or "candidate",
+            company=job.company,
+            role=job.title,
+        )
+        cover = asyncio.run(generate_cover_letter(self.config.profile, job, self.llm))
+        candidate_label = self.config.profile.full_name.strip()
+        subject = f"Application for {job.title} - {candidate_label}" if candidate_label else f"Application for {job.title}"
         report = validate_application(
             profile=self.config.profile,
             job=job,
@@ -540,27 +648,90 @@ class JobKingoAIShell:
             to_email=to_email.strip() or "web@apply.local",
             pdf_path=pdf_path,
         )
-        self._print_validation_report(report)
+        return PreparedApplication(
+            job=job,
+            to_email=to_email.strip(),
+            subject=subject,
+            body=cover,
+            resume_md=md,
+            pdf_path=pdf_path,
+            report=report,
+        )
 
-        console.print(f"[bold]Subject:[/] {subject}")
-        console.print(f"[bold]Attachment:[/] {pdf_path}")
-        console.print(f"[bold]Body Preview:[/]\n{cover}\n")
+    def _revalidate_prepared(self, prep: PreparedApplication) -> None:
+        prep.report = validate_application(
+            profile=self.config.profile,
+            job=prep.job,
+            resume_md=prep.resume_md,
+            cover_letter=prep.body,
+            subject=prep.subject,
+            to_email=prep.to_email or "web@apply.local",
+            pdf_path=prep.pdf_path,
+        )
 
-        if not report.passed:
-            if not Confirm.ask("[red]Validation did not pass.[/] Force-send anyway?", default=False):
-                console.print("[dim]Blocked by validation engine. Update profile/email and retry.[/]")
-                return
-        elif not Confirm.ask("Send application?", default=True):
-            console.print("[dim]Cancelled.[/]")
+    @staticmethod
+    def _prompt_multiline_body(current_body: str) -> str:
+        console.print("[dim]Enter new email body (finish with a line containing only '.done', or just '.done' to keep current):[/]")
+        lines: List[str] = []
+        while True:
+            try:
+                line = input()
+            except EOFError:
+                break
+            if line.strip() == ".done":
+                break
+            lines.append(line)
+        new_text = "\n".join(lines).strip()
+        return new_text or current_body
+
+    def _edit_prepared(self, prep: PreparedApplication) -> None:
+        """Let user edit recipient, subject, body, or rewrite with AI."""
+        what = Prompt.ask(
+            "Modify what?",
+            choices=["recipient", "subject", "body", "ai-rewrite", "back"],
+            default="body",
+        )
+        if what == "back":
             return
+        if what == "recipient":
+            prep.to_email = Prompt.ask("Company Email", default=prep.to_email).strip()
+        elif what == "subject":
+            prep.subject = Prompt.ask("Subject", default=prep.subject).strip()
+        elif what == "body":
+            prep.body = self._prompt_multiline_body(prep.body)
+        elif what == "ai-rewrite":
+            if not self.llm.is_ready():
+                console.print("[yellow]LLM is not configured (/keys). Use 'body' to edit manually.[/]")
+            else:
+                instr = Prompt.ask("How should AI adjust the email?", default="Make it shorter and highlight backend impact")
+                try:
+                    with console.status("Rewriting email with AI..."):
+                        prompt = (
+                            f"Rewrite this job application email for {prep.job.title} at {prep.job.company}.\n"
+                            f"Candidate: {self.config.profile.full_name} ({self.config.profile.email})\n"
+                            f"Instruction: {instr}\n"
+                            f"Rules: Never use placeholders like [Company] or [Your Name]. No em dashes.\n\n"
+                            f"CURRENT EMAIL:\n{prep.body}"
+                        )
+                        prep.body = asyncio.run(self.llm.complete(prompt)).strip()
+                except Exception as exc:
+                    console.print(f"[red]AI rewrite failed: {exc}[/]")
+        self._revalidate_prepared(prep)
 
-        if to_email.strip():
+    def _send_prepared(self, prep: PreparedApplication) -> tuple[bool, str, str]:
+        """Send a prepared application (or save if no email) and record in tracker."""
+        placeholders = find_placeholders(f"{prep.subject}\n{prep.body}")
+        if placeholders:
+            msg = f"Blocked: unresolved placeholder(s): {', '.join(placeholders[:5])}"
+            return False, "Blocked", msg
+
+        if prep.to_email:
             ok, msg = send_application_email(
                 smtp_cfg=self.config.smtp,
-                to_email=to_email.strip(),
-                subject=subject,
-                body=cover,
-                attachment_path=pdf_path,
+                to_email=prep.to_email,
+                subject=prep.subject,
+                body=prep.body,
+                attachment_path=prep.pdf_path,
                 candidate_name=self.config.profile.full_name,
                 candidate_email=self.config.profile.email,
             )
@@ -571,27 +742,161 @@ class JobKingoAIShell:
 
         self.db.record_application(
             ApplicationRecord(
-                job_id=job.id,
-                job_title=job.title,
-                company=job.company,
-                apply_email=to_email.strip(),
-                apply_url=job.url,
-                match_score=job.match_score,
+                job_id=prep.job.id,
+                job_title=prep.job.title,
+                company=prep.job.company,
+                apply_email=prep.to_email,
+                apply_url=prep.job.url,
+                match_score=prep.job.match_score,
                 status=status,
-                resume_path=str(pdf_path),
-                cover_letter=cover,
+                resume_path=str(prep.pdf_path),
+                cover_letter=prep.body,
                 notes=msg,
             )
         )
-        console.print(f"[green]{msg}[/]" if ok else f"[red]{msg}[/]")
+        return ok, status, msg
+
+    def _review_and_send_single(self, prep: PreparedApplication) -> None:
+        """Interactive preview, validation, and modification loop before sending."""
+        while True:
+            self._print_validation_report(prep.report)
+            console.print(f"[bold]To:[/] {prep.to_email or '[dim](none - save only)[/]'}")
+            console.print(f"[bold]Subject:[/] {prep.subject}")
+            console.print(f"[bold]Attachment:[/] {prep.pdf_path}")
+            console.print(Panel(prep.body, title="Email Body Preview", border_style="cyan"))
+
+            placeholders = find_placeholders(f"{prep.subject}\n{prep.body}")
+            if placeholders:
+                console.print(f"[bold red]Blocked:[/] Unresolved placeholders detected: {', '.join(placeholders[:5])}")
+                console.print("[yellow]Please edit the email before sending.[/]")
+
+            choice = Prompt.ask(
+                "Action",
+                choices=["send", "edit", "cancel"],
+                default="edit" if (placeholders or not prep.report.passed) else "send",
+            )
+            if choice == "cancel":
+                console.print("[dim]Cancelled.[/]")
+                return
+            if choice == "edit":
+                self._edit_prepared(prep)
+                continue
+            if placeholders:
+                console.print("[red]Cannot send an email containing placeholders. Please edit it first.[/]")
+                continue
+            if not prep.report.passed:
+                if not Confirm.ask("[red]Validation did not pass.[/] Force-send anyway?", default=False):
+                    continue
+            ok, _status, msg = self._send_prepared(prep)
+            console.print(f"[green]{msg}[/]" if ok else f"[red]{msg}[/]")
+            return
+
+    def cmd_apply(self, num_str: str) -> None:
+        job = self._get_job_by_num(num_str)
+        if not job:
+            return
+        console.print(f"\n[bold cyan]Auto-Apply:[/] {job.title} at {job.company}")
+        mode = "DRY-RUN (saves .eml preview)" if self.config.smtp.dry_run else "LIVE SMTP"
+        console.print(f"Mailer mode: [yellow]{mode}[/]")
+
+        self._ask_missing_for_job(job)
+        if not job.apply_email and job.url:
+            try:
+                with console.status("Scraping job page for company email / direct apply URL..."):
+                    email, url = asyncio.run(scrape_company_contact(job))
+                    if email:
+                        self.db.upsert_jobs([job])
+                        console.print(f"[green]Found company email:[/] {email}")
+                    elif url:
+                        console.print(f"[dim]Direct apply URL:[/] {url}")
+            except Exception as exc:
+                console.print(f"[yellow]Could not scrape contact info: {exc}[/]")
+
+        to_email = Prompt.ask("Company Email (leave blank to save for web apply)", default=job.apply_email)
+        try:
+            with console.status("Generating tailored PDF resume & cover letter..."):
+                prep = self._prepare_application(job, to_email)
+        except Exception as exc:
+            console.print(f"[red]Failed to prepare application: {exc}[/]")
+            return
+
+        self._review_and_send_single(prep)
+
+    def cmd_custom_apply(self, to_email: str = "", context: str = "") -> None:
+        """Tailor a resume and prepare/send an email for an existing recipient email or JD."""
+        console.print("\n[bold cyan]Custom Email & Tailored Resume[/]")
+        target_email = to_email.strip() or Prompt.ask("Recipient Email").strip()
+        if not target_email or "@" not in target_email:
+            console.print("[red]A valid recipient email address is required.[/]")
+            return
+
+        company = Prompt.ask("Company Name", default=target_email.split("@")[-1].split(".")[0].capitalize()).strip()
+        default_role = self.config.profile.headline or (
+            self.config.profile.target_roles[0] if self.config.profile.target_roles else "Software Engineer"
+        )
+        role = Prompt.ask("Target Role", default=default_role).strip()
+        jd_context = context.strip()
+        if not jd_context or jd_context == target_email:
+            jd_context = Prompt.ask("Paste job description / existing email context (optional)", default="").strip()
+
+        job = JobListing(
+            id=f"custom_{target_email}_{company}".lower().replace(" ", "_"),
+            title=role,
+            company=company,
+            apply_email=target_email,
+            description=jd_context or f"{role} opportunity at {company}.",
+            source="custom",
+        )
+        apply_fast_match(self.config.profile, [job])
+        self._ask_missing_for_job(job)
+
+        try:
+            with console.status(f"Tailoring IIT-style PDF resume & email for {company}..."):
+                prep = self._prepare_application(job, target_email)
+        except Exception as exc:
+            console.print(f"[red]Failed to prepare application: {exc}[/]")
+            return
+
+        self._review_and_send_single(prep)
+
+    def _print_bulk_queue(self, queue: List[PreparedApplication]) -> None:
+        tbl = Table(title="Prepared Bulk Applications (Pre-Send Review)", show_header=True, header_style="bold cyan")
+        tbl.add_column("#", justify="right", width=4)
+        tbl.add_column("Role", max_width=28)
+        tbl.add_column("Company", max_width=18)
+        tbl.add_column("To Email", style="yellow", max_width=24)
+        tbl.add_column("Validation", width=16)
+        tbl.add_column("Subject", max_width=32)
+
+        for idx, prep in enumerate(queue, start=1):
+            placeholders = find_placeholders(f"{prep.subject}\n{prep.body}")
+            if placeholders:
+                status_str = "[red]BLOCKED (placeholder)[/]"
+            elif not prep.to_email:
+                status_str = "[dim]No email (Save)[/]"
+            elif prep.report.passed:
+                status_str = f"[green]READY ({prep.report.total_score}/100)[/]"
+            else:
+                status_str = f"[yellow]WARN ({prep.report.total_score}/100)[/]"
+            tbl.add_row(
+                str(idx),
+                prep.job.title[:28],
+                prep.job.company[:18],
+                prep.to_email or "(Web apply only)",
+                status_str,
+                prep.subject[:32],
+            )
+        console.print(tbl)
 
     def cmd_bulk(self, arg_str: str) -> None:
         if not self.jobs:
             console.print("[yellow]No jobs loaded. Run /search <role> first.[/]")
             return
-        spec = arg_str.strip() or Prompt.ask("Enter job numbers (e.g. 1,2,3) or 'top' for 70%+", default="top")
+        spec = arg_str.strip() or Prompt.ask("Enter job numbers (e.g. 1,2,3), 'all', or 'top' for 70%+", default="top")
         selected: List[JobListing] = []
-        if spec.lower() == "top":
+        if spec.lower() == "all":
+            selected = list(self.jobs)
+        elif spec.lower() == "top":
             selected = [j for j in self.jobs if j.match_score >= 70]
         else:
             for tok in spec.replace(" ", ",").split(","):
@@ -604,70 +909,71 @@ class JobKingoAIShell:
             console.print("[yellow]No matching jobs selected.[/]")
             return
 
-        console.print(f"Queued [bold]{len(selected)}[/] jobs (Dry-Run={self.config.smtp.dry_run}).")
-        if not Confirm.ask("Start Bulk Auto-Apply?", default=True):
+        # Ensure core profile fields are populated before preparing bulk emails
+        self._ask_missing_for_job(selected[0])
+
+        queue: List[PreparedApplication] = []
+        for idx, job in enumerate(selected, start=1):
+            console.print(f"[{idx}/{len(selected)}] Preparing PDF & email for [bold]{job.title} @ {job.company}[/]...")
+            try:
+                prep = self._prepare_application(job, job.apply_email)
+                queue.append(prep)
+            except Exception as exc:
+                console.print(f"   [red]Skipped ({exc})[/]")
+
+        if not queue:
+            console.print("[red]No applications could be prepared.[/]")
             return
 
-        for idx, job in enumerate(selected, start=1):
-            console.print(f"[{idx}/{len(selected)}] Tailoring PDF & cover letter for [bold]{job.title} @ {job.company}[/]...")
-            md = asyncio.run(generate_tailored_resume_markdown(self.config.profile, job, self.llm))
-            pdf_path = save_resume_bundle(
-                md,
-                candidate_name=self.config.profile.full_name or "candidate",
-                company=job.company,
-                role=job.title,
+        mode = "DRY-RUN (saves .eml previews)" if self.config.smtp.dry_run else "LIVE SMTP"
+        console.print(f"\nPrepared [bold]{len(queue)}[/] applications (Mailer: [yellow]{mode}[/]).")
+
+        while queue:
+            self._print_bulk_queue(queue)
+            action = Prompt.ask(
+                "Bulk action: [send-all | view | modify | remove | cancel]",
+                choices=["send-all", "view", "modify", "remove", "cancel"],
+                default="send-all",
             )
-            cover = asyncio.run(generate_cover_letter(self.config.profile, job, self.llm))
-            subject = f"Application for {job.title} - {self.config.profile.full_name or 'Candidate'}"
+            if action == "cancel":
+                console.print("[dim]Bulk send cancelled.[/]")
+                return
+            if action in ("view", "modify", "remove"):
+                num_raw = Prompt.ask("Which # in queue?", default="1")
+                if not num_raw.isdigit() or not (1 <= int(num_raw) <= len(queue)):
+                    console.print("[red]Invalid queue number.[/]")
+                    continue
+                q_idx = int(num_raw) - 1
+                prep = queue[q_idx]
+                if action == "remove":
+                    queue.pop(q_idx)
+                    console.print(f"[dim]Removed #{num_raw}.[/]")
+                elif action == "view":
+                    self._print_validation_report(prep.report)
+                    console.print(f"[bold]To:[/] {prep.to_email or '(none)'}")
+                    console.print(f"[bold]Subject:[/] {prep.subject}")
+                    console.print(f"[bold]Attachment:[/] {prep.pdf_path}")
+                    console.print(Panel(prep.body, title=f"#{num_raw} Email Preview", border_style="cyan"))
+                elif action == "modify":
+                    self._edit_prepared(prep)
+                continue
 
-            if job.apply_email:
-                report = validate_application(
-                    profile=self.config.profile,
-                    job=job,
-                    resume_md=md,
-                    cover_letter=cover,
-                    subject=subject,
-                    to_email=job.apply_email,
-                    pdf_path=pdf_path,
-                )
-                if not report.passed:
-                    status = "Blocked"
-                    failed_rules = ", ".join(c.name for c in report.checks if c.status == "FAIL")
-                    msg = f"Validation blocked ({report.total_score}/100): {failed_rules}"
-                else:
-                    ok, msg = send_application_email(
-                        smtp_cfg=self.config.smtp,
-                        to_email=job.apply_email,
-                        subject=subject,
-                        body=cover,
-                        attachment_path=pdf_path,
-                        candidate_name=self.config.profile.full_name,
-                        candidate_email=self.config.profile.email,
-                    )
-                    status = ("Dry-Run" if self.config.smtp.dry_run else "Emailed") if ok else "Failed"
-            else:
-                status = "Saved"
-                msg = "No company email; tailored PDF saved."
-
-            self.db.record_application(
-                ApplicationRecord(
-                    job_id=job.id,
-                    job_title=job.title,
-                    company=job.company,
-                    apply_email=job.apply_email,
-                    apply_url=job.url,
-                    match_score=job.match_score,
-                    status=status,
-                    resume_path=str(pdf_path),
-                    cover_letter=cover,
-                    notes=msg,
-                )
-            )
-            console.print(f"   -> {msg}")
-            if idx < len(selected) and self.config.smtp.bulk_delay_seconds > 0:
-                time.sleep(self.config.smtp.bulk_delay_seconds)
-
-        console.print(f"[bold green]Completed bulk apply for {len(selected)} jobs.[/]")
+            # send-all
+            for idx, prep in enumerate(queue, start=1):
+                placeholders = find_placeholders(f"{prep.subject}\n{prep.body}")
+                if placeholders:
+                    console.print(f"[{idx}/{len(queue)}] [red]Blocked {prep.job.company}:[/] contains placeholders ({', '.join(placeholders[:3])}).")
+                    continue
+                if prep.to_email and not prep.report.passed:
+                    console.print(f"[{idx}/{len(queue)}] [yellow]Skipped {prep.job.company}:[/] validation {prep.report.total_score}/100. Modify it to fix.")
+                    continue
+                ok, _status, msg = self._send_prepared(prep)
+                color = "green" if ok else "red"
+                console.print(f"[{idx}/{len(queue)}] [{color}]{prep.job.company}: {msg}[/]")
+                if idx < len(queue) and prep.to_email and self.config.smtp.bulk_delay_seconds > 0:
+                    time.sleep(self.config.smtp.bulk_delay_seconds)
+            console.print("[bold green]Bulk apply run finished.[/]")
+            return
 
     def cmd_tracker(self) -> None:
         apps = self.db.list_applications()

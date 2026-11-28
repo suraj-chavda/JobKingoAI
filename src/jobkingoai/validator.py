@@ -26,12 +26,30 @@ AI_CLICHE_PATTERNS: List[str] = [
 ]
 
 PLACEHOLDER_PATTERNS: List[str] = [
-    r"candidate name",
-    r"\[insert",
+    r"\bcandidate name\b",
+    r"\[(?:your|candidate|my)\s+[^\]]+\]",
+    r"\[(?:company|company name|role|job title|position|email|phone|date|insert[^\]]*)\]",
+    r"<(?:your|candidate|company|role|job title|email|phone)[^>]*>",
+    r"\{\{[^}]+\}\}",
     r"\btodo\b",
+    r"\btbd\b",
     r"lorem ipsum",
     r"your_email@",
+    r"\byou@example\.com\b",
 ]
+
+
+def find_placeholders(text: str) -> List[str]:
+    """Return any unresolved template placeholders found in text."""
+    if not text:
+        return []
+    found: List[str] = []
+    for pat in PLACEHOLDER_PATTERNS:
+        for m in re.finditer(pat, text, flags=re.IGNORECASE):
+            token = m.group(0).strip()
+            if token and token not in found:
+                found.append(token)
+    return found
 
 BLOCKED_EMAIL_PREFIXES = ("noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon")
 
@@ -87,7 +105,7 @@ def validate_application(
         prof_missing.append("summary/experience")
 
     resume_lower = resume_md.lower()
-    placeholders_found = [p for p in PLACEHOLDER_PATTERNS if re.search(p, resume_lower)]
+    placeholders_found = find_placeholders(f"{subject}\n{cover_letter}\n{resume_md}")
     if prof_missing or placeholders_found:
         missing_details.extend(prof_missing)
         detail = (
