@@ -231,42 +231,48 @@ async def generate_tailored_resume_markdown(
     llm_client: Optional[LLMClient] = None,
 ) -> str:
     """Generate a tailored, ATS-standard Markdown resume."""
+    baseline_md = _fallback_resume_markdown(profile, job)
     if llm_client is None or not llm_client.is_ready():
-        return _fallback_resume_markdown(profile, job)
+        return baseline_md
 
     job_block = (
         f"TARGET JOB:\nTitle: {job.title}\nCompany: {job.company}\n"
-        f"Tags: {', '.join(job.tags)}\nDescription: {job.description[:2500]}"
+        f"Tags: {', '.join(job.tags)}\nDescription: {job.description[:2800]}"
         if job
         else f"TARGET ROLES: {', '.join(profile.target_roles) or profile.headline}"
     )
 
-    prompt = f"""Create a clean, ATS-standard resume in Markdown for this candidate.
-Follow this exact structure:
+    skills_input = profile.skills_text.strip() or ", ".join(profile.skills)
+    prompt = f"""Create a complete, tailored, ATS-standard resume in Markdown for this candidate.
+Follow this exact structure (include ## PROJECTS and ## CERTIFICATIONS whenever provided in the candidate profile):
 # FULL NAME
 *Role Title*
 Location | Phone | Email | LinkedIn | GitHub
 
 ## PROFESSIONAL SUMMARY
-(3-5 direct, concrete sentences)
+(3-5 direct, concrete sentences tailored to the target job/role)
 
 ## SKILLS
-**Languages:** ...
-**Frontend:** ...
-**Backend:** ...
-**Cloud & DevOps:** ...
+(Preserve all skill categories and skills, prioritizing relevant ones first)
 
 ## EXPERIENCE
 ### Company Name | Date Range
 *Role Title | Location*
 - Concrete bullet point
 
+## PROJECTS
+(Include all provided projects)
+
 ## EDUCATION
 ### Degree | Year
 *University*
 
+## CERTIFICATIONS
+(Include all provided certifications)
+
 STRICT WRITING RULES:
-- Tailor to the target role WITHOUT inventing fake companies, projects, or degrees.
+- Preserve ALL roles, companies, projects, education entries, certifications, and core details from the candidate's primary profile. NEVER omit, drop, or over-summarize existing experience.
+- Tailor emphasis, summary, and bullet phrasing to the target job WITHOUT inventing fake companies, projects, or degrees.
 - Write in direct, plain engineering language.
 - NEVER use em dashes, en dashes, emojis, or AI buzzwords (like delve, spearhead, synergy, testament, landscape, tapestry, leverage).
 - Use plain ASCII hyphens (-) only.
@@ -278,10 +284,24 @@ Phone: {profile.phone}
 Location: {profile.location}
 Headline: {profile.headline}
 Years Experience: {profile.experience_years}
-Skills: {', '.join(profile.skills)}
-Summary: {profile.summary}
-Experience: {profile.experience_text}
-Education: {profile.education_text}
+Skills:
+{skills_input}
+
+Summary:
+{profile.summary}
+
+Experience:
+{profile.experience_text}
+
+Projects:
+{profile.projects_text}
+
+Education:
+{profile.education_text}
+
+Certifications:
+{profile.certifications_text}
+
 Links: GitHub={profile.github_url} | LinkedIn={profile.linkedin_url} | Portfolio={profile.portfolio_url}
 
 {job_block}
@@ -289,11 +309,15 @@ Links: GitHub={profile.github_url} | LinkedIn={profile.linkedin_url} | Portfolio
     try:
         out = await llm_client.complete(
             prompt=prompt,
-            system_prompt="You are a senior technical resume writer. Output clean Markdown only, no em dashes.",
+            system_prompt="You are a senior technical resume writer. Output complete, clean Markdown only, preserving all candidate history, no em dashes.",
         )
-        return sanitize_human_text(out)
+        cleaned = sanitize_human_text(out)
+        # Completeness guard: never return a truncated/empty resume if baseline has richer data
+        if len(cleaned) < max(200, int(len(baseline_md) * 0.45)) or "## EXPERIENCE" not in cleaned.upper():
+            return baseline_md
+        return cleaned
     except Exception:
-        return _fallback_resume_markdown(profile, job)
+        return baseline_md
 
 
 async def generate_cover_letter(

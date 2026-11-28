@@ -245,6 +245,13 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
     )
     assert status == 200 and af_res["ok"] is True
 
+    status, _ct, sent_res = dispatch_web_request(ctx, "GET", "/api/sent-mails")
+    assert status == 200 and len(sent_res) == 1
+
+    status, _ct, clr_res = dispatch_web_request(ctx, "POST", "/api/data/clear", {"scope": "jobs"})
+    assert status == 200 and clr_res["ok"] is True
+    assert len(db.list_jobs()) == 0
+
     # Mandatory AI enforcement: unconfigured context is blocked (403)
     unconfigured_ctx = WebAppContext(config=AppConfig(), db=db)
     st_blocked, _ct, err_body = dispatch_web_request(unconfigured_ctx, "POST", "/api/chat", {"message": "hi"})

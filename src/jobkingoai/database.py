@@ -389,9 +389,32 @@ class JobDatabase:
 
     def clear_chat_history(self, session_id: str = "default") -> None:
         """Clear stored chat history for a session."""
-        cur = self._conn.cursor()
-        cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
+            self._conn.commit()
+
+    def clear_jobs(self) -> int:
+        """Delete all cached jobs and return count removed."""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM jobs")
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
+    def clear_applications(self) -> int:
+        """Delete all recorded applications and interview sessions."""
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM applications")
+            self._conn.execute("DELETE FROM interview_sessions")
+            self._conn.commit()
+            return int(cur.rowcount or 0)
+
+    def clear_all_data(self) -> None:
+        """Reset jobs, applications, interview sessions, chat history, and activity logs."""
+        with self._lock:
+            for tbl in ("jobs", "applications", "interview_sessions", "chat_messages", "activity_log"):
+                self._conn.execute(f"DELETE FROM {tbl}")
+            self._conn.commit()
 
     def has_applied(
         self,

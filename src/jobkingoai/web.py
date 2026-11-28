@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from jobkingoai import __app_name__, __version__
 from jobkingoai.chat import route_chat_message
-from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, get_resumes_dir, mask_secret
+from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, get_outbox_dir, get_resumes_dir, mask_secret
 from jobkingoai.database import JobDatabase
 from jobkingoai.emailer import build_gmail_compose_url, build_mailto_url, send_application_email, test_smtp_connection
 from jobkingoai.followup import draft_followup_email, send_followup_email
@@ -328,6 +328,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <button class="nav-btn" onclick="showTab('followups', 'Follow-Up Queue', this)">
             <span>Follow-Ups</span><span class="nav-badge" id="nav-b-fups">0</span>
           </button>
+          <button class="nav-btn" onclick="showTab('sent', 'Sent Mails & Outbox', this)">
+            <span>Sent Mails</span><span class="nav-badge" id="nav-b-sent">0</span>
+          </button>
           <button class="nav-btn" onclick="showTab('settings', 'Settings & Profile', this)">
             <span>Settings</span><span class="nav-badge">⚙</span>
           </button>
@@ -362,15 +365,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div id="status-banner" class="banner hidden"></div>
 
         <section id="tab-overview">
-          <div class="guide-box" id="guide-box">
-            <div>
-              <div style="font-weight:500;font-size:14px;">Quick Start Guide</div>
-              <div class="section-meta" id="guide-text">1. Verify Profile & AI Key in Settings → 2. Click Find For Me in Jobs → 3. Review & Bulk Apply safely.</div>
+          <div class="card" style="margin-bottom:16px;" id="guided-card">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <span class="section-title">Guided Hiring Pipeline (5 Steps to Offer)</span>
+              <span class="pill pill-accent" id="guided-pct">0/5 Complete</span>
             </div>
-            <div class="row" style="margin-bottom:0;">
-              <button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('#tabs button')[6].click()">Open Settings</button>
-              <button class="btn btn-sm" onclick="document.querySelectorAll('#tabs button')[1].click()">Explore Jobs</button>
-            </div>
+            <div id="guided-steps" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;"></div>
           </div>
 
           <div class="grid-metrics" id="metrics">
@@ -596,6 +596,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div id="followups-list"></div>
         </section>
 
+        <section id="tab-sent" class="hidden">
+          <div class="section-head" style="margin-top:0;">
+            <h3 class="section-title">Sent Mails & Dry-Run Outbox</h3>
+            <span class="section-meta">All dispatched, mailto, and .eml preview emails</span>
+          </div>
+          <div id="sent-list"></div>
+        </section>
+
         <section id="tab-settings" class="hidden">
           <div class="two-col">
             <div class="card">
@@ -653,6 +661,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="field"><label>Skills (comma-separated)</label><input id="set-prof-skills" type="text" /></div>
             <div class="field"><label>Summary</label><textarea id="set-prof-sum" rows="3"></textarea></div>
             <button class="btn" onclick="saveProfile()">Save Profile</button>
+          </div>
+
+          <div class="card" style="margin-top:14px;">
+            <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+              <span class="section-title">Data & Fresh Start Management</span>
+              <span class="section-meta">Clear cached jobs, applications, resumes, or reset all</span>
+            </div>
+            <div class="row" style="margin-bottom:0;">
+              <button class="btn btn-ghost btn-sm" onclick="clearData('jobs')">Clear Cached Jobs</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearData('applications')">Clear Applications</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearData('resumes')">Clear Resumes</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearData('outbox')">Clear Outbox</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearData('chat')">Clear Chat</button>
+              <button class="btn btn-sm" onclick="clearData('all')">Fresh Start (Reset All)</button>
+            </div>
           </div>
         </section>
       </main>
@@ -1075,9 +1098,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     async function loadAll() {
       try {
-        const [analytics, apps, jobs, hist, fups, resumes, settings] = await Promise.all([
+        const [analytics, apps, jobs, hist, fups, resumes, settings, sentMails] = await Promise.all([
           api('/api/analytics'), api('/api/applications'), api('/api/jobs'),
           api('/api/chat/history'), api('/api/followups'), api('/api/resumes'), api('/api/settings'),
+          api('/api/sent-mails'),
         ]);
 
         allJobs = jobs;
@@ -1095,8 +1119,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('nav-b-chat').textContent = hist.length;
         document.getElementById('nav-b-resumes').textContent = resumes.length;
         document.getElementById('nav-b-fups').textContent = fups.length;
+        document.getElementById('nav-b-sent').textContent = sentMails.length;
 
         const pScore = settings.profile_score || 0;
+        const steps = [
+          {done: Boolean(settings.llm.ready), title: '1. AI Engine', desc: settings.llm.ready ? settings.llm.provider : 'Configure API key', tabIdx: 7},
+          {done: pScore >= 80, title: '2. Primary Profile', desc: pScore + '% ready', tabIdx: 7},
+          {done: jobs.length > 0, title: '3. Live Jobs', desc: jobs.length + ' scraped', tabIdx: 1},
+          {done: sentMails.length > 0, title: '4. Applications Sent', desc: sentMails.length + ' sent / drafted', tabIdx: 6},
+          {done: analytics.interviews > 0 || fups.length > 0, title: '5. Interview & Follow-Up', desc: analytics.interviews + ' interviews', tabIdx: 4},
+        ];
+        const doneCnt = steps.filter(s => s.done).length;
+        document.getElementById('guided-pct').textContent = doneCnt + '/5 Complete';
+        document.getElementById('guided-steps').innerHTML = steps.map(s => `
+          <div class="app-item" style="margin-bottom:0;cursor:pointer;border-color:${s.done ? 'rgba(16,185,129,0.35)' : 'var(--border)'}" onclick="document.querySelectorAll('#tabs button')[${s.tabIdx}].click()">
+            <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+              <span style="font-size:12.5px;font-weight:500;">${esc(s.title)}</span>
+              <span class="pill ${s.done ? 'pill-good' : 'pill-accent'}">${s.done ? 'Done' : 'Next →'}</span>
+            </div>
+            <div class="section-meta">${esc(s.desc)}</div>
+          </div>`).join('');
         document.getElementById('side-prof-pct').textContent = pScore + '%';
         document.getElementById('side-prof-bar').style.width = pScore + '%';
         document.getElementById('prof-score-pill').textContent = pScore + '%';
@@ -1181,6 +1223,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <button class="btn btn-ghost btn-sm" onclick="sendFollowup(${a.id}, this)">Send Follow-Up</button>
             </div>`).join('')
           : '<div class="empty-state">No emailed applications ready for follow-up yet.</div>';
+
+        document.getElementById('sent-list').innerHTML = sentMails.length
+          ? sentMails.map(m => `
+            <div class="card" style="margin-bottom:10px;">
+              <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                <span class="app-title">${esc(m.job_title)} · ${esc(m.company)}</span>
+                <span class="pill ${m.status === 'Emailed' ? 'pill-good' : 'pill-accent'}">${esc(m.status)}</span>
+              </div>
+              <div class="section-meta" style="margin-bottom:8px;">To: ${esc(m.to_email || 'N/A')} · ${esc(m.updated_at || '')} ${m.resume_file ? '· PDF: ' + esc(m.resume_file) : ''}</div>
+              <div style="white-space:pre-wrap;font-size:12.5px;color:var(--text-secondary);background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:10px;max-height:180px;overflow-y:auto;">${esc(m.body || m.notes || '')}</div>
+              ${m.resume_file ? `<div style="margin-top:8px;"><a class="btn btn-ghost btn-sm" href="/api/resumes/download?file=${encodeURIComponent(m.resume_file)}" target="_blank">Open Attached PDF</a></div>` : ''}
+            </div>`).join('')
+          : '<div class="empty-state">No sent emails or dry-run previews yet.</div>';
 
         document.getElementById('set-llm-prov').value = settings.llm.provider || 'openai';
         document.getElementById('set-llm-model').value = settings.llm.model || '';
@@ -1346,6 +1401,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           })
         });
         showBanner(res.message); await loadAll();
+      } catch (err) { showBanner(err.message); }
+    }
+    async function clearData(scope) {
+      if (scope === 'all' && !confirm('Reset all cached jobs, applications, chat history, resumes, and outbox previews?')) return;
+      try {
+        const res = await api('/api/data/clear', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({scope})
+        });
+        clearSelection();
+        showBanner(res.message);
+        await loadAll();
       } catch (err) { showBanner(err.message); }
     }
     async function aiImproveProfile() {
@@ -1521,6 +1588,23 @@ def dispatch_web_request(
                     for a in ctx.db.list_followup_candidates(days_old=0)
                 ]
                 return 200, "application/json; charset=utf-8", cands
+            if clean_path == "/api/sent-mails":
+                apps = ctx.db.list_applications()
+                sent_items = [
+                    {
+                        "id": a.id,
+                        "job_title": a.job_title,
+                        "company": a.company,
+                        "to_email": a.apply_email,
+                        "status": a.status,
+                        "body": a.cover_letter,
+                        "notes": a.notes,
+                        "resume_file": Path(a.resume_path).name if a.resume_path else "",
+                        "updated_at": a.updated_at,
+                    }
+                    for a in apps
+                ]
+                return 200, "application/json; charset=utf-8", sent_items
             if clean_path == "/api/resumes":
                 res_dir = get_resumes_dir()
                 files = sorted(res_dir.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -2040,6 +2124,40 @@ def dispatch_web_request(
                 if jobs:
                     ctx.db.upsert_jobs(apply_fast_match(p, jobs))
                 return 200, "application/json; charset=utf-8", {"ok": True, "message": "Saved candidate profile and re-scored jobs."}
+
+            if clean_path == "/api/data/clear":
+                scope = str(data.get("scope", "")).strip().lower()
+                if scope == "jobs":
+                    n = ctx.db.clear_jobs()
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": f"Cleared {n} cached jobs."}
+                if scope == "applications":
+                    n = ctx.db.clear_applications()
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": f"Cleared {n} applications."}
+                if scope == "chat":
+                    ctx.db.clear_chat_history()
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": "Cleared chat history."}
+                if scope == "resumes":
+                    cnt = 0
+                    for f in get_resumes_dir().glob("*"):
+                        if f.is_file() and f.suffix.lower() in (".pdf", ".md"):
+                            f.unlink()
+                            cnt += 1
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": f"Removed {cnt} resume files."}
+                if scope == "outbox":
+                    cnt = 0
+                    for f in get_outbox_dir().glob("*.eml"):
+                        f.unlink()
+                        cnt += 1
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": f"Removed {cnt} outbox previews."}
+                if scope == "all":
+                    ctx.db.clear_all_data()
+                    for f in get_resumes_dir().glob("*"):
+                        if f.is_file() and f.suffix.lower() in (".pdf", ".md"):
+                            f.unlink()
+                    for f in get_outbox_dir().glob("*.eml"):
+                        f.unlink()
+                    return 200, "application/json; charset=utf-8", {"ok": True, "message": "Fresh start complete: cleared all jobs, applications, chat, resumes, and outbox."}
+                return 400, "application/json; charset=utf-8", {"error": "Invalid clear scope."}
 
             if clean_path == "/api/settings/profile/autofill":
                 raw_text = str(data.get("resume_text", "")).strip()

@@ -116,6 +116,7 @@ class JobKingoAIShell:
             ("/web", "Launch responsive Web Dashboard (desktop, mobile, browser)"),
             ("/history", "Show recent saved chat conversation"),
             ("/clear", "Clear saved chat conversation history"),
+            ("/reset [scope]", "Clear saved data (jobs | apps | resumes | chat | all)"),
             ("/help", "Show this command list"),
             ("/exit", "Quit JobKingoAI"),
         ]
@@ -187,6 +188,8 @@ class JobKingoAIShell:
             self.cmd_history()
         elif cmd == "clear":
             self.cmd_clear()
+        elif cmd == "reset":
+            self.cmd_reset(args[0] if args else "")
         elif cmd in ("mail", "custom-apply"):
             self.cmd_custom_apply(args[0] if args else "", " ".join(args[1:]))
         elif cmd in ("search", "s", "fetch"):
@@ -667,6 +670,40 @@ class JobKingoAIShell:
     def cmd_clear(self) -> None:
         self.db.clear_chat_history()
         console.print("[green]Conversation history cleared.[/]")
+
+    def cmd_reset(self, scope: str = "") -> None:
+        from jobkingoai.config import get_outbox_dir, get_resumes_dir
+
+        target = scope.strip().lower() or Prompt.ask(
+            "What do you want to clear?",
+            choices=["jobs", "apps", "resumes", "outbox", "chat", "all", "cancel"],
+            default="cancel",
+        )
+        if target == "cancel":
+            return
+        if target in ("jobs", "all"):
+            n = self.db.clear_jobs()
+            self.jobs = []
+            console.print(f"[green]Cleared {n} cached jobs.[/]")
+        if target in ("apps", "all"):
+            n = self.db.clear_applications()
+            console.print(f"[green]Cleared {n} applications & interview sessions.[/]")
+        if target in ("chat", "all"):
+            self.db.clear_chat_history()
+            console.print("[green]Cleared chat history.[/]")
+        if target in ("resumes", "all"):
+            cnt = 0
+            for f in get_resumes_dir().glob("*"):
+                if f.is_file() and f.suffix.lower() in (".pdf", ".md"):
+                    f.unlink()
+                    cnt += 1
+            console.print(f"[green]Removed {cnt} generated resume files.[/]")
+        if target in ("outbox", "all"):
+            cnt = 0
+            for f in get_outbox_dir().glob("*.eml"):
+                f.unlink()
+                cnt += 1
+            console.print(f"[green]Removed {cnt} outbox .eml previews.[/]")
 
     def _prepare_application(self, job: JobListing, to_email: str) -> PreparedApplication:
         """Generate tailored PDF, cover letter, subject, and validation report."""
