@@ -1,0 +1,324 @@
+"""Live multi-source job aggregator and company email extractor."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+from bs4 import BeautifulSoup
+
+from jobkingoai.models import CandidateProfile, JobListing
+
+EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
+IGNORED_EMAIL_DOMAINS = {
+    "example.com",
+    "sentry.io",
+    "wixpress.com",
+    "remotive.com",
+    "arbeitnow.com",
+    "jobicy.com",
+    "himalayas.app",
+}
+IGNORED_EMAIL_PREFIXES = ("noreply", "no-reply", "donotreply", "do-not-reply")
+
+
+def html_to_text(raw_html: str) -> str:
+    """Convert HTML job description into clean readable text."""
+    if not raw_html:
+        return ""
+    soup = BeautifulSoup(raw_html, "html.parser")
+    text = soup.get_text(separator="\n")
+    lines = [line.strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def extract_apply_email(text: str) -> str:
+    """Extract the most likely recruiter/company application email from job text."""
+    if not text:
+        return ""
+    matches = EMAIL_REGEX.findall(text)
+    for email in matches:
+        lower = email.lower()
+        local, _, domain = lower.partition("@")
+        if domain in IGNORED_EMAIL_DOMAINS:
+            continue
+        if any(local.startswith(p) for p in IGNORED_EMAIL_PREFIXES):
+            continue
+        if lower.endswith((".png", ".jpg", ".jpeg", ".svg", ".webp")):
+            continue
+        return email
+    return ""
+
+
+def _make_id(source: str, raw_id: Any, title: str, company: str) -> str:
+    seed = f"{source}:{raw_id}:{title}:{company}"
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:16]
+
+
+async def _fetch_remotive(client: httpx.AsyncClient, query: str) -> List[JobListing]:
+    params: Dict[str, Any] = {"limit": 30}
+    if query.strip():
+        params["search"] = query.strip()
+    resp = await client.get("https://remotive.com/api/remote-jobs", params=params)
+    resp.raise_for_status()
+    data = resp.json()
+    jobs: List[JobListing] = []
+    for item in data.get("jobs", []):
+        desc = html_to_text(item.get("description", ""))
+        title = item.get("title", "Untitled Role")
+        company = item.get("company_name", "Unknown Company")
+        jobs.append(
+            JobListing(
+                id=_make_id("remotive", item.get("id"), title, company),
+                title=title,
+                company=company,
+                location=item.get("candidate_required_location") or "Remote",
+                remote=True,
+                url=item.get("url", ""),
+                apply_email=extract_apply_email(desc),
+                source="Remotive",
+                published_at=str(item.get("publication_date", ""))[:10],
+                salary=item.get("salary") or "",
+                tags=[str(t) for t in (item.get("tags") or [])[:8]],
+                description=desc,
+            )
+        )
+    return jobs
+
+
+async def _fetch_arbeitnow(client: httpx.AsyncClient, query: str) -> List[JobListing]:
+    resp = await client.get("https://www.arbeitnow.com/api/job-board-api")
+    resp.raise_for_status()
+    data = resp.json()
+    q = query.strip().lower()
+    jobs: List[JobListing] = []
+    for item in data.get("data", [])[:60]:
+        title = item.get("title", "Untitled Role")
+        company = item.get("company_name", "Unknown Company")
+        desc = html_to_text(item.get("description", ""))
+        tags = [str(t) for t in (item.get("tags") or [])[:8]]
+        haystack = f"{title} {company} {' '.join(tags)} {desc[:400]}".lower()
+        if q and not any(tok in haystack for tok in q.split()):
+            continue
+        jobs.append(
+            JobListing(
+                id=_make_id("arbeitnow", item.get("slug"), title, company),
+                title=title,
+                company=company,
+                location=item.get("location") or ("Remote" if item.get("remote") else "Onsite"),
+                remote=bool(item.get("remote", False)),
+                url=item.get("url", ""),
+                apply_email=extract_apply_email(desc),
+                source="Arbeitnow",
+                published_at=str(item.get("created_at", ""))[:10],
+                salary="",
+                tags=tags,
+                description=desc,
+            )
+        )
+    return jobs[:30]
+
+
+async def _fetch_jobicy(client: httpx.AsyncClient, query: str) -> List[JobListing]:
+    params: Dict[str, Any] = {"count": 30}
+    if query.strip():
+        params["tag"] = query.strip().split()[0]
+    resp = await client.get("https://jobicy.com/api/v2/remote-jobs", params=params)
+    resp.raise_for_status()
+    data = resp.json()
+    jobs: List[JobListing] = []
+    for item in data.get("jobs", []):
+        title = item.get("jobTitle", "Untitled Role")
+        company = item.get("companyName", "Unknown Company")
+        desc = html_to_text(item.get("jobDescription", "") or item.get("jobExcerpt", ""))
+        sal_min = item.get("annualSalaryMin")
+        sal_max = item.get("annualSalaryMax")
+        currency = item.get("salaryCurrency", "")
+        salary = f"{currency} {sal_min}-{sal_max}".strip() if sal_min or sal_max else ""
+        industry = item.get("jobIndustry") or []
+        tags = [str(t) for t in (industry if isinstance(industry, list) else [industry])][:6]
+        jobs.append(
+            JobListing(
+                id=_make_id("jobicy", item.get("id"), title, company),
+                title=title,
+                company=company,
+                location=item.get("jobGeo") or "Remote",
+                remote=True,
+                url=item.get("url", ""),
+                apply_email=extract_apply_email(desc),
+                source="Jobicy",
+                published_at=str(item.get("pubDate", ""))[:10],
+                salary=salary,
+                tags=tags,
+                description=desc,
+            )
+        )
+    return jobs
+
+
+async def _fetch_himalayas(client: httpx.AsyncClient, query: str) -> List[JobListing]:
+    resp = await client.get("https://himalayas.app/jobs/api", params={"limit": 30})
+    resp.raise_for_status()
+    data = resp.json()
+    q = query.strip().lower()
+    jobs: List[JobListing] = []
+    for item in data.get("jobs", []):
+        title = item.get("title", "Untitled Role")
+        company = item.get("companyName", "Unknown Company")
+        desc = html_to_text(item.get("description", "") or item.get("excerpt", ""))
+        cats = [str(c) for c in (item.get("categories") or [])[:6]]
+        haystack = f"{title} {company} {' '.join(cats)} {desc[:400]}".lower()
+        if q and not any(tok in haystack for tok in q.split()):
+            continue
+        min_sal = item.get("minSalary")
+        max_sal = item.get("maxSalary")
+        curr = item.get("currency", "USD")
+        salary = f"{curr} {min_sal}-{max_sal}".strip() if min_sal or max_sal else ""
+        jobs.append(
+            JobListing(
+                id=_make_id("himalayas", item.get("guid") or item.get("applicationLink"), title, company),
+                title=title,
+                company=company,
+                location=", ".join(item.get("locationRestrictions") or []) or "Remote",
+                remote=True,
+                url=item.get("applicationLink") or item.get("guid") or "",
+                apply_email=extract_apply_email(desc),
+                source="Himalayas",
+                published_at=str(item.get("pubDate", ""))[:10],
+                salary=salary,
+                tags=cats,
+                description=desc,
+            )
+        )
+    return jobs[:30]
+
+
+async def fetch_latest_jobs(
+    query: str = "",
+    remote_only: bool = False,
+    timeout: float = 15.0,
+) -> Tuple[List[JobListing], List[str]]:
+    """Fetch latest jobs concurrently from public job boards.
+
+    Returns (jobs, warnings) where warnings lists any sources that failed.
+    """
+    headers = {"User-Agent": "JobKingoAI-CLI/0.1 (+https://github.com/jobkingoai)"}
+    warnings: List[str] = []
+    all_jobs: List[JobListing] = []
+
+    async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True) as client:
+        fetchers = [
+            ("Remotive", _fetch_remotive(client, query)),
+            ("Arbeitnow", _fetch_arbeitnow(client, query)),
+            ("Jobicy", _fetch_jobicy(client, query)),
+            ("Himalayas", _fetch_himalayas(client, query)),
+        ]
+        results = await asyncio.gather(*(f[1] for f in fetchers), return_exceptions=True)
+
+    seen_keys = set()
+    for (name, _), res in zip(fetchers, results):
+        if isinstance(res, Exception):
+            warnings.append(f"{name}: {res}")
+            continue
+        for job in res:
+            if remote_only and not job.remote:
+                continue
+            dedup_key = (job.title.lower().strip(), job.company.lower().strip())
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            all_jobs.append(job)
+
+    return all_jobs, warnings
+
+
+def build_profile_queries(profile: CandidateProfile) -> List[str]:
+    """Generate targeted search queries directly from user's roles and top skills."""
+    queries: List[str] = []
+    for role in profile.target_roles[:2]:
+        if role.strip():
+            queries.append(role.strip())
+    if profile.headline.strip() and profile.headline.strip() not in queries:
+        queries.append(profile.headline.strip())
+    for skill in profile.skills[:3]:
+        if skill.strip() and skill.strip() not in queries:
+            queries.append(skill.strip())
+    return queries or ["python"]
+
+
+async def scrape_company_contact(job: JobListing, timeout: float = 8.0) -> Tuple[str, str]:
+    """Scrape job.url for a company/recruiter email address or direct apply link.
+
+    Returns (email, direct_apply_url).
+    """
+    if job.apply_email:
+        return job.apply_email, job.url
+    if not job.url or not job.url.startswith(("http://", "https://")):
+        return "", job.url
+
+    headers = {"User-Agent": "JobKingoAI-CLI/0.1 (+https://github.com/jobkingoai)"}
+    try:
+        async with httpx.AsyncClient(timeout=timeout, headers=headers, follow_redirects=True) as client:
+            resp = await client.get(job.url)
+            if resp.status_code >= 400:
+                return "", job.url
+            html = resp.text
+    except Exception:
+        return "", job.url
+
+    soup = BeautifulSoup(html, "html.parser")
+    found_email = ""
+    direct_url = job.url
+
+    # 1. Prefer explicit mailto: links
+    for a in soup.find_all("a", href=True):
+        href = str(a["href"]).strip()
+        if href.lower().startswith("mailto:"):
+            candidate = href[7:].split("?")[0].strip()
+            extracted = extract_apply_email(candidate)
+            if extracted:
+                found_email = extracted
+                break
+        if any(ats in href.lower() for ats in ("greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "wellfound.com")):
+            direct_url = href
+
+    # 2. Fallback: scan page text for recruiter/company emails
+    if not found_email:
+        found_email = extract_apply_email(soup.get_text(separator=" "))
+
+    if found_email:
+        job.apply_email = found_email
+    if direct_url and direct_url != job.url:
+        job.url = direct_url
+    return found_email, direct_url
+
+
+async def fetch_jobs_for_profile(
+    profile: CandidateProfile,
+    timeout: float = 15.0,
+) -> Tuple[List[JobListing], List[str]]:
+    """Auto-scrape jobs across boards using queries derived from the user's profile."""
+    queries = build_profile_queries(profile)[:3]
+    all_warnings: List[str] = []
+    merged: List[JobListing] = []
+    seen = set()
+
+    results = await asyncio.gather(
+        *(fetch_latest_jobs(query=q, remote_only=profile.preferred_remote, timeout=timeout) for q in queries),
+        return_exceptions=True,
+    )
+    for res in results:
+        if isinstance(res, Exception):
+            all_warnings.append(str(res))
+            continue
+        jobs, warnings = res
+        all_warnings.extend(warnings)
+        for j in jobs:
+            key = (j.title.lower().strip(), j.company.lower().strip())
+            if key not in seen:
+                seen.add(key)
+                merged.append(j)
+    return merged, all_warnings

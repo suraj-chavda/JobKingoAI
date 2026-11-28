@@ -1,0 +1,554 @@
+"""AI Resume & Cover Letter Generator + IIT-Style B&W PDF Exporter & Resume Parser."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional, Tuple
+from xml.sax.saxutils import escape
+
+from pypdf import PdfReader
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
+from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    HRFlowable,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from jobkingoai.config import get_resumes_dir
+from jobkingoai.llm import LLMClient
+from jobkingoai.models import CandidateProfile, JobListing
+
+
+def sanitize_human_text(text: str) -> str:
+    """Remove em/en dashes and smart quotes so output stays clean ASCII/plain prose."""
+    if not text:
+        return ""
+    replacements = {
+        "\u2014": " - ",  # em dash
+        "\u2013": "-",    # en dash
+        "\u2018": "'",
+        "\u2019": "'",
+        "\u201c": '"',
+        "\u201d": '"',
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    # Collapse accidental double spaces around hyphens
+    text = re.sub(r" {2,}- {2,}", " - ", text)
+    return text
+
+
+def extract_text_from_file(file_path: Path) -> str:
+    """Extract plain text from a .pdf, .md, or .txt resume file."""
+    path = Path(file_path).expanduser()
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+    if path.suffix.lower() == ".pdf":
+        reader = PdfReader(str(path))
+        pages = [page.extract_text() or "" for page in reader.pages]
+        return "\n".join(pages).strip()
+    return path.read_text(encoding="utf-8", errors="replace").strip()
+
+
+async def parse_resume_to_profile(
+    resume_text: str,
+    llm_client: Optional[LLMClient],
+) -> CandidateProfile:
+    """Parse raw resume text into a structured CandidateProfile using LLM (or regex fallback)."""
+    if llm_client and llm_client.is_ready():
+        prompt = f"""Extract candidate profile fields from this resume text.
+Return ONLY valid JSON with keys:
+- "full_name": string
+- "email": string
+- "phone": string
+- "location": string
+- "headline": string
+- "summary": string
+- "skills": list of strings (max 25)
+- "target_roles": list of strings (max 5)
+- "experience_years": integer
+- "experience_text": string
+- "education_text": string
+- "github_url": string
+- "linkedin_url": string
+- "portfolio_url": string
+
+RESUME TEXT:
+{resume_text[:6000]}
+"""
+        try:
+            raw = await llm_client.complete(
+                prompt=prompt,
+                system_prompt="You are a resume parser. Output strictly valid JSON.",
+                json_mode=True,
+            )
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.DOTALL)
+            data = json.loads(cleaned)
+            return CandidateProfile.from_dict(data)
+        except Exception:
+            pass
+
+    email_match = re.search(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", resume_text)
+    phone_match = re.search(r"(\+?\d[\d\s\-().]{7,}\d)", resume_text)
+    lines = [ln.strip() for ln in resume_text.splitlines() if ln.strip()]
+    return CandidateProfile(
+        full_name=lines[0][:60] if lines else "Candidate",
+        email=email_match.group(0) if email_match else "",
+        phone=phone_match.group(0).strip() if phone_match else "",
+        summary=resume_text[:500],
+        experience_text=resume_text[:2000],
+    )
+
+
+def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListing]) -> str:
+    links = " | ".join(
+        x
+        for x in [
+            profile.location,
+            profile.phone,
+            profile.email,
+            profile.linkedin_url,
+            profile.github_url,
+        ]
+        if x
+    )
+    skills_str = ", ".join(profile.skills) if profile.skills else "Python, FastAPI, React, SQL"
+    headline = profile.headline or (job.title if job else "Software Engineer")
+    parts = [
+        f"# {profile.full_name or 'Candidate Name'}",
+        f"*{headline}*",
+        links,
+        "",
+        "## PROFESSIONAL SUMMARY",
+        profile.summary
+        or f"{headline} with {profile.experience_years}+ years of experience building production software systems.",
+        "",
+        "## SKILLS",
+        f"**Core:** {skills_str}",
+        "",
+        "## EXPERIENCE",
+        profile.experience_text or "- Built and shipped production web applications and backend services.",
+        "",
+        "## EDUCATION",
+        profile.education_text or "- Relevant Degree / Certifications",
+    ]
+    return sanitize_human_text("\n".join(parts).strip())
+
+
+async def generate_tailored_resume_markdown(
+    profile: CandidateProfile,
+    job: Optional[JobListing] = None,
+    llm_client: Optional[LLMClient] = None,
+) -> str:
+    """Generate a tailored, ATS-friendly IIT-style Markdown resume."""
+    if llm_client is None or not llm_client.is_ready():
+        return _fallback_resume_markdown(profile, job)
+
+    job_block = (
+        f"TARGET JOB:\nTitle: {job.title}\nCompany: {job.company}\n"
+        f"Tags: {', '.join(job.tags)}\nDescription: {job.description[:2500]}"
+        if job
+        else f"TARGET ROLES: {', '.join(profile.target_roles) or profile.headline}"
+    )
+
+    prompt = f"""Create a clean, black-and-white IIT-style resume in Markdown for this candidate.
+Follow this exact structure:
+# FULL NAME
+*Role Title*
+Location | Phone | Email | LinkedIn | GitHub
+
+## PROFESSIONAL SUMMARY
+(3-5 direct, concrete sentences)
+
+## SKILLS
+**Languages:** ...
+**Frontend:** ...
+**Backend:** ...
+**Cloud & DevOps:** ...
+
+## EXPERIENCE
+### Company Name | Date Range
+*Role Title | Location*
+- Concrete bullet point
+
+## EDUCATION
+### Degree | Year
+*University*
+
+STRICT WRITING RULES:
+- Tailor to the target role WITHOUT inventing fake companies, projects, or degrees.
+- Write in direct, plain engineering language.
+- NEVER use em dashes, en dashes, emojis, or AI buzzwords (like delve, spearhead, synergy, testament, landscape, tapestry, leverage).
+- Use plain ASCII hyphens (-) only.
+
+CANDIDATE PROFILE:
+Name: {profile.full_name}
+Email: {profile.email}
+Phone: {profile.phone}
+Location: {profile.location}
+Headline: {profile.headline}
+Years Experience: {profile.experience_years}
+Skills: {', '.join(profile.skills)}
+Summary: {profile.summary}
+Experience: {profile.experience_text}
+Education: {profile.education_text}
+Links: GitHub={profile.github_url} | LinkedIn={profile.linkedin_url} | Portfolio={profile.portfolio_url}
+
+{job_block}
+"""
+    try:
+        out = await llm_client.complete(
+            prompt=prompt,
+            system_prompt="You are a senior technical resume writer. Output clean Markdown only, no em dashes.",
+        )
+        return sanitize_human_text(out)
+    except Exception:
+        return _fallback_resume_markdown(profile, job)
+
+
+async def generate_cover_letter(
+    profile: CandidateProfile,
+    job: JobListing,
+    llm_client: Optional[LLMClient] = None,
+) -> str:
+    """Generate a concise, human-sounding application email body."""
+    matched = ", ".join(job.matched_skills or profile.skills[:6]) or "software engineering"
+    fallback = (
+        f"Hi {job.company} team,\n\n"
+        f"I am applying for the {job.title} role at {job.company}. "
+        f"I have {profile.experience_years}+ years of hands-on experience working with {matched}.\n\n"
+        f"{profile.summary[:320] if profile.summary else ''}\n\n"
+        f"My resume is attached. Happy to connect and walk through my work.\n\n"
+        f"Best,\n{profile.full_name or 'Candidate'}\n{profile.email}\n{profile.phone}"
+    ).strip()
+
+    if llm_client is None or not llm_client.is_ready():
+        return sanitize_human_text(fallback)
+
+    prompt = f"""Write a short, direct job application email (130-180 words) for {job.title} at {job.company}.
+Rules:
+- Sound like a real engineer writing a concise email, not an AI template.
+- NEVER use em dashes, en dashes, emojis, or buzzwords (delve, thrilled, testament, synergy, spearhead).
+- Do NOT include a subject line.
+
+CANDIDATE:
+Name: {profile.full_name}
+Headline: {profile.headline}
+Skills: {', '.join(profile.skills)}
+Summary: {profile.summary}
+Experience: {profile.experience_text[:1200]}
+
+JOB:
+Title: {job.title}
+Company: {job.company}
+Description: {job.description[:2000]}
+"""
+    try:
+        out = await llm_client.complete(
+            prompt=prompt,
+            system_prompt="Write direct, plain human emails. Never use em dashes or AI clichés.",
+        )
+        return sanitize_human_text(out)
+    except Exception:
+        return sanitize_human_text(fallback)
+
+
+def _safe_slug(text: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9]+", "_", text.strip()).strip("_")
+    return slug[:40] or "resume"
+
+
+def _inline_md_to_rml(text: str) -> str:
+    """Escape XML entities and convert **bold** / *italic* / `code` to ReportLab RML."""
+    escaped = escape(sanitize_human_text(text))
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escaped)
+    escaped = re.sub(r"(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)", r"<i>\1</i>", escaped)
+    escaped = re.sub(r"`(.+?)`", r"<font name='Courier'>\1</font>", escaped)
+    return escaped
+
+
+def _split_pair(line: str) -> Tuple[str, str]:
+    if "|" in line:
+        left, right = line.split("|", 1)
+        return left.strip(), right.strip()
+    return line.strip(), ""
+
+
+def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
+    """Render Markdown resume into a strict black-and-white IIT-style serif PDF."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    markdown_text = sanitize_human_text(markdown_text)
+
+    doc = SimpleDocTemplate(
+        str(output_path),
+        pagesize=LETTER,
+        leftMargin=0.55 * inch,
+        rightMargin=0.55 * inch,
+        topMargin=0.45 * inch,
+        bottomMargin=0.45 * inch,
+    )
+    avail_width = LETTER[0] - 1.1 * inch
+
+    name_style = ParagraphStyle(
+        "IIT_Name",
+        fontName="Times-Bold",
+        fontSize=17,
+        leading=20,
+        textColor=colors.black,
+        alignment=TA_CENTER,
+        spaceAfter=2,
+    )
+    subtitle_style = ParagraphStyle(
+        "IIT_Subtitle",
+        fontName="Times-Italic",
+        fontSize=10.5,
+        leading=13,
+        textColor=colors.black,
+        alignment=TA_CENTER,
+        spaceAfter=2,
+    )
+    contact_style = ParagraphStyle(
+        "IIT_Contact",
+        fontName="Times-Roman",
+        fontSize=9,
+        leading=11.5,
+        textColor=colors.black,
+        alignment=TA_CENTER,
+        spaceAfter=6,
+    )
+    section_style = ParagraphStyle(
+        "IIT_Section",
+        fontName="Times-Bold",
+        fontSize=10.5,
+        leading=13,
+        textColor=colors.black,
+        alignment=TA_LEFT,
+        spaceBefore=7,
+        spaceAfter=1,
+    )
+    body_style = ParagraphStyle(
+        "IIT_Body",
+        fontName="Times-Roman",
+        fontSize=9.2,
+        leading=12.2,
+        textColor=colors.black,
+        alignment=TA_JUSTIFY,
+        spaceAfter=2.5,
+    )
+    bullet_style = ParagraphStyle(
+        "IIT_Bullet",
+        fontName="Times-Roman",
+        fontSize=9.2,
+        leading=12.0,
+        textColor=colors.black,
+        leftIndent=14,
+        firstLineIndent=-8,
+        spaceAfter=1.8,
+    )
+    row_left_bold = ParagraphStyle(
+        "IIT_RowLeftBold",
+        fontName="Times-Bold",
+        fontSize=9.5,
+        leading=11.8,
+        textColor=colors.black,
+        alignment=TA_LEFT,
+    )
+    row_left_italic = ParagraphStyle(
+        "IIT_RowLeftItalic",
+        fontName="Times-Italic",
+        fontSize=9.2,
+        leading=11.5,
+        textColor=colors.black,
+        alignment=TA_LEFT,
+    )
+    row_right_reg = ParagraphStyle(
+        "IIT_RowRightReg",
+        fontName="Times-Roman",
+        fontSize=9.2,
+        leading=11.8,
+        textColor=colors.black,
+        alignment=TA_RIGHT,
+    )
+    row_right_italic = ParagraphStyle(
+        "IIT_RowRightItalic",
+        fontName="Times-Italic",
+        fontSize=9.0,
+        leading=11.5,
+        textColor=colors.black,
+        alignment=TA_RIGHT,
+    )
+    skill_cat_style = ParagraphStyle(
+        "IIT_SkillCat",
+        fontName="Times-Bold",
+        fontSize=9.2,
+        leading=12.0,
+        textColor=colors.black,
+        alignment=TA_LEFT,
+    )
+    skill_val_style = ParagraphStyle(
+        "IIT_SkillVal",
+        fontName="Times-Roman",
+        fontSize=9.2,
+        leading=12.0,
+        textColor=colors.black,
+        alignment=TA_LEFT,
+    )
+
+    lines = [ln.rstrip() for ln in markdown_text.splitlines()]
+    story: List[object] = []
+    skill_rows: List[List[Paragraph]] = []
+    in_skills = False
+    header_stage = 0  # 0=before name, 1=expect subtitle, 2=expect contact
+
+    def flush_skills() -> None:
+        nonlocal skill_rows
+        if not skill_rows:
+            return
+        tbl = Table(skill_rows, colWidths=[1.35 * inch, avail_width - 1.35 * inch])
+        tbl.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                ]
+            )
+        )
+        story.append(tbl)
+        skill_rows = []
+
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line:
+            i += 1
+            continue
+
+        if line.startswith("# "):
+            flush_skills()
+            in_skills = False
+            name_txt = line[2:].strip().upper()
+            story.append(Paragraph(escape(name_txt), name_style))
+            header_stage = 1
+            i += 1
+            continue
+
+        if header_stage == 1 and not line.startswith("##"):
+            clean_sub = line.strip("*_ ")
+            story.append(Paragraph(escape(clean_sub), subtitle_style))
+            header_stage = 2
+            i += 1
+            continue
+
+        if header_stage == 2 and not line.startswith("##"):
+            story.append(Paragraph(_inline_md_to_rml(line), contact_style))
+            header_stage = 0
+            i += 1
+            continue
+
+        header_stage = 0
+
+        if line.startswith("## "):
+            flush_skills()
+            heading = line[3:].strip().upper()
+            in_skills = "SKILL" in heading
+            story.append(Paragraph(escape(heading), section_style))
+            story.append(HRFlowable(width="100%", thickness=0.8, color=colors.black, spaceBefore=0, spaceAfter=4))
+            i += 1
+            continue
+
+        if line.startswith("### "):
+            flush_skills()
+            in_skills = False
+            left_top, right_top = _split_pair(line[4:].strip())
+            rows = [
+                [
+                    Paragraph(_inline_md_to_rml(left_top), row_left_bold),
+                    Paragraph(_inline_md_to_rml(right_top), row_right_reg),
+                ]
+            ]
+            # Check if next non-empty line is an italic subheader (*Role | Location*)
+            if i + 1 < len(lines) and lines[i + 1].strip().startswith("*") and not lines[i + 1].strip().startswith("**"):
+                sub_raw = lines[i + 1].strip().strip("*")
+                left_sub, right_sub = _split_pair(sub_raw)
+                rows.append(
+                    [
+                        Paragraph(escape(left_sub), row_left_italic),
+                        Paragraph(escape(right_sub), row_right_italic),
+                    ]
+                )
+                i += 1
+
+            tbl = Table(rows, colWidths=[avail_width * 0.72, avail_width * 0.28])
+            tbl.setStyle(
+                TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 2),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                    ]
+                )
+            )
+            story.append(tbl)
+            i += 1
+            continue
+
+        if in_skills and line.startswith("**") and ":" in line:
+            clean = line.lstrip("- ").strip()
+            cat, _, val = clean.partition(":")
+            cat = cat.replace("**", "").strip()
+            val = val.replace("**", "").strip()
+            skill_rows.append(
+                [
+                    Paragraph(escape(cat), skill_cat_style),
+                    Paragraph(_inline_md_to_rml(val), skill_val_style),
+                ]
+            )
+            i += 1
+            continue
+
+        if line.startswith("- ") or line.startswith("* "):
+            flush_skills()
+            bullet_txt = line[2:].strip()
+            story.append(Paragraph(f"&bull; {_inline_md_to_rml(bullet_txt)}", bullet_style))
+            i += 1
+            continue
+
+        flush_skills()
+        story.append(Paragraph(_inline_md_to_rml(line), body_style))
+        i += 1
+
+    flush_skills()
+    doc.build(story)
+    return output_path
+
+
+def save_resume_bundle(
+    markdown_text: str,
+    candidate_name: str,
+    company: str = "general",
+    role: str = "resume",
+) -> Path:
+    """Save both .md and .pdf versions in the resumes directory and return the PDF path."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    stem = f"{_safe_slug(candidate_name)}_{_safe_slug(company)}_{_safe_slug(role)}_{ts}"
+    resumes_dir = get_resumes_dir()
+    md_path = resumes_dir / f"{stem}.md"
+    pdf_path = resumes_dir / f"{stem}.pdf"
+    clean_md = sanitize_human_text(markdown_text)
+    md_path.write_text(clean_md, encoding="utf-8")
+    return export_markdown_to_pdf(clean_md, pdf_path)
