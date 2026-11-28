@@ -234,4 +234,12 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
 
     status, _ct, settings_res = dispatch_web_request(ctx, "GET", "/api/settings")
     assert status == 200 and settings_res["profile_score"] > 0
+
+    status, _ct, af_res = dispatch_web_request(
+        ctx,
+        "POST",
+        "/api/settings/profile/autofill",
+        {"resume_text": "# Jane Doe\n*Backend Engineer*\njane@dev.io\n## SKILLS\nPython, FastAPI, Docker"},
+    )
+    assert status == 200 and af_res["ok"] is True
     db.close()
