@@ -21,6 +21,8 @@ class CandidateProfile:
     experience_years: int = 0
     experience_text: str = ""
     education_text: str = ""
+    projects_text: str = ""
+    certifications_text: str = ""
     github_url: str = ""
     linkedin_url: str = ""
     portfolio_url: str = ""

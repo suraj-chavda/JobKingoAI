@@ -17,6 +17,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import (
     HRFlowable,
+    KeepTogether,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -79,6 +80,8 @@ Return ONLY valid JSON with keys:
 - "experience_years": integer
 - "experience_text": string
 - "education_text": string
+- "projects_text": string
+- "certifications_text": string
 - "github_url": string
 - "linkedin_url": string
 - "portfolio_url": string
@@ -100,13 +103,67 @@ RESUME TEXT:
 
     email_match = re.search(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}", resume_text)
     phone_match = re.search(r"(\+?\d[\d\s\-().]{7,}\d)", resume_text)
+    gh_match = re.search(r"(?:https?://)?github\.com/[a-zA-Z0-9._-]+", resume_text, flags=re.IGNORECASE)
+    li_match = re.search(r"(?:https?://)?(?:www\.)?linkedin\.com/in/[a-zA-Z0-9._-]+", resume_text, flags=re.IGNORECASE)
     lines = [ln.strip() for ln in resume_text.splitlines() if ln.strip()]
+
+    # Section-aware markdown parsing for clean offline imports
+    sections: dict[str, list[str]] = {}
+    cur_sec = "header"
+    for raw_ln in resume_text.splitlines():
+        s = raw_ln.strip()
+        if s.startswith("## "):
+            cur_sec = s[3:].strip().upper()
+            sections.setdefault(cur_sec, [])
+        else:
+            sections.setdefault(cur_sec, []).append(raw_ln.rstrip())
+
+    header_lines = [ln.strip() for ln in sections.get("header", []) if ln.strip()]
+    full_name = header_lines[0].lstrip("# ").strip() if header_lines else (lines[0][:60] if lines else "Candidate")
+    headline = header_lines[1].strip("*_ ") if len(header_lines) > 1 and not ("@" in header_lines[1] or "|" in header_lines[1]) else ""
+    location = "Remote"
+    for hl in header_lines:
+        if "|" in hl and "@" in hl:
+            first_seg = hl.split("|")[0].strip()
+            if first_seg and "@" not in first_seg and not any(c.isdigit() for c in first_seg):
+                location = first_seg
+                break
+
+    summary_txt = "\n".join(ln.strip() for ln in sections.get("PROFESSIONAL SUMMARY", []) if ln.strip())
+    skills_lines = [ln.strip() for ln in sections.get("SKILLS", []) if ln.strip()]
+    skills: List[str] = []
+    for sl in skills_lines:
+        val = sl.split(":", 1)[-1] if ":" in sl else sl
+        val = val.replace("**", "")
+        for item in val.split(","):
+            tok = item.strip()
+            if tok and tok not in skills:
+                skills.append(tok)
+
+    exp_txt = "\n".join(sections.get("EXPERIENCE", [])).strip()
+    proj_txt = "\n".join(sections.get("PROJECTS", [])).strip()
+    edu_txt = "\n".join(sections.get("EDUCATION", [])).strip()
+    cert_txt = "\n".join(sections.get("CERTIFICATIONS", [])).strip()
+
+    yrs_match = re.search(r"(\d+)\+?\s*years?\s+of\s+experience", summary_txt or resume_text, flags=re.IGNORECASE)
+    exp_years = int(yrs_match.group(1)) if yrs_match else 0
+
     return CandidateProfile(
-        full_name=lines[0][:60] if lines else "Candidate",
+        full_name=full_name[:60],
         email=email_match.group(0) if email_match else "",
         phone=phone_match.group(0).strip() if phone_match else "",
-        summary=resume_text[:500],
-        experience_text=resume_text[:2000],
+        location=location,
+        headline=headline,
+        experience_years=exp_years,
+        skills=skills[:35],
+        target_roles=[headline] if headline else [],
+        summary=summary_txt or resume_text[:500],
+        experience_text=exp_txt or resume_text[:2000],
+        projects_text=proj_txt,
+        education_text=edu_txt,
+        certifications_text=cert_txt,
+        github_url=("https://" + gh_match.group(0).lstrip("https://").lstrip("http://")) if gh_match else "",
+        linkedin_url=("https://" + li_match.group(0).lstrip("https://").lstrip("http://")) if li_match else "",
     )
 
 
@@ -124,6 +181,11 @@ def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListin
     )
     skills_str = ", ".join(profile.skills) if profile.skills else "Python, FastAPI, React, SQL"
     headline = profile.headline or (job.title if job else "Software Engineer")
+    exp_phrase = (
+        f"{profile.experience_years}+ years of experience"
+        if profile.experience_years > 0
+        else "hands-on experience"
+    )
     parts = [
         f"# {profile.full_name or 'Candidate Name'}",
         f"*{headline}*",
@@ -131,17 +193,25 @@ def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListin
         "",
         "## PROFESSIONAL SUMMARY",
         profile.summary
-        or f"{headline} with {profile.experience_years}+ years of experience building production software systems.",
+        or f"{headline} with {exp_phrase} building production software systems.",
         "",
         "## SKILLS",
         f"**Core:** {skills_str}",
         "",
         "## EXPERIENCE",
         profile.experience_text or "- Built and shipped production web applications and backend services.",
-        "",
-        "## EDUCATION",
-        profile.education_text or "- Relevant Degree / Certifications",
     ]
+    if profile.projects_text.strip():
+        parts.extend(["", "## PROJECTS", profile.projects_text.strip()])
+    parts.extend(
+        [
+            "",
+            "## EDUCATION",
+            profile.education_text or "- Relevant Degree / Certifications",
+        ]
+    )
+    if profile.certifications_text.strip():
+        parts.extend(["", "## CERTIFICATIONS", profile.certifications_text.strip()])
     return sanitize_human_text("\n".join(parts).strip())
 
 
@@ -299,17 +369,17 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     doc = SimpleDocTemplate(
         str(output_path),
         pagesize=LETTER,
-        leftMargin=0.55 * inch,
-        rightMargin=0.55 * inch,
-        topMargin=0.45 * inch,
-        bottomMargin=0.45 * inch,
+        leftMargin=0.60 * inch,
+        rightMargin=0.60 * inch,
+        topMargin=0.52 * inch,
+        bottomMargin=0.52 * inch,
     )
-    avail_width = LETTER[0] - 1.1 * inch
+    avail_width = LETTER[0] - 1.20 * inch
 
     name_style = ParagraphStyle(
         "IIT_Name",
         fontName="Times-Bold",
-        fontSize=17,
+        fontSize=16.5,
         leading=20,
         textColor=colors.black,
         alignment=TA_CENTER,
@@ -318,7 +388,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     subtitle_style = ParagraphStyle(
         "IIT_Subtitle",
         fontName="Times-Italic",
-        fontSize=10.5,
+        fontSize=10.2,
         leading=13,
         textColor=colors.black,
         alignment=TA_CENTER,
@@ -327,40 +397,42 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     contact_style = ParagraphStyle(
         "IIT_Contact",
         fontName="Times-Roman",
-        fontSize=9,
-        leading=11.5,
+        fontSize=9.0,
+        leading=12,
         textColor=colors.black,
         alignment=TA_CENTER,
-        spaceAfter=6,
+        spaceAfter=4,
     )
     section_style = ParagraphStyle(
         "IIT_Section",
         fontName="Times-Bold",
-        fontSize=10.5,
+        fontSize=10.2,
         leading=13,
         textColor=colors.black,
         alignment=TA_LEFT,
-        spaceBefore=7,
-        spaceAfter=1,
+        spaceBefore=8,
+        spaceAfter=1.5,
+        keepWithNext=True,
     )
     body_style = ParagraphStyle(
         "IIT_Body",
         fontName="Times-Roman",
         fontSize=9.2,
-        leading=12.2,
+        leading=12.4,
         textColor=colors.black,
-        alignment=TA_JUSTIFY,
-        spaceAfter=2.5,
+        alignment=TA_LEFT,
+        spaceAfter=3.0,
     )
     bullet_style = ParagraphStyle(
         "IIT_Bullet",
         fontName="Times-Roman",
         fontSize=9.2,
-        leading=12.0,
+        leading=12.2,
         textColor=colors.black,
-        leftIndent=14,
+        alignment=TA_LEFT,
+        leftIndent=12,
         firstLineIndent=-8,
-        spaceAfter=1.8,
+        spaceAfter=2.2,
     )
     row_left_bold = ParagraphStyle(
         "IIT_RowLeftBold",
@@ -421,14 +493,14 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         nonlocal skill_rows
         if not skill_rows:
             return
-        tbl = Table(skill_rows, colWidths=[1.35 * inch, avail_width - 1.35 * inch])
+        tbl = Table(skill_rows, colWidths=[1.40 * inch, avail_width - 1.40 * inch])
         tbl.setStyle(
             TableStyle(
                 [
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 2),
-                    ("TOPPADDING", (0, 0), (-1, -1), 1),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.5),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
                 ]
             )
@@ -461,6 +533,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
 
         if header_stage == 2 and not line.startswith("##"):
             story.append(Paragraph(_inline_md_to_rml(line), contact_style))
+            story.append(HRFlowable(width="100%", thickness=1.0, color=colors.black, spaceBefore=2, spaceAfter=4))
             header_stage = 0
             i += 1
             continue
@@ -472,7 +545,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
             heading = line[3:].strip().upper()
             in_skills = "SKILL" in heading
             story.append(Paragraph(escape(heading), section_style))
-            story.append(HRFlowable(width="100%", thickness=0.8, color=colors.black, spaceBefore=0, spaceAfter=4))
+            story.append(HRFlowable(width="100%", thickness=0.75, color=colors.black, spaceBefore=0, spaceAfter=4))
             i += 1
             continue
 
@@ -505,12 +578,12 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
                         ("LEFTPADDING", (0, 0), (-1, -1), 0),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                        ("TOPPADDING", (0, 0), (-1, -1), 2),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                        ("TOPPADDING", (0, 0), (-1, -1), 4),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
                     ]
                 )
             )
-            story.append(tbl)
+            story.append(KeepTogether([tbl]))
             i += 1
             continue
 
