@@ -551,8 +551,14 @@ def save_resume_bundle(
     role: str = "resume",
 ) -> Path:
     """Save both .md and .pdf versions in the resumes directory and return the PDF path."""
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    stem = f"{_safe_slug(candidate_name)}_{_safe_slug(company)}_{_safe_slug(role)}_{ts}"
+    ts = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    cand_slug = _safe_slug(candidate_name)
+    comp_slug = _safe_slug(company)
+    role_slug = _safe_slug(role)
+    if comp_slug == "general" and role_slug == "resume":
+        stem = f"{cand_slug}_General_Resume_{ts}"
+    else:
+        stem = f"{cand_slug}_{comp_slug}_{role_slug}_{ts}"
     resumes_dir = get_resumes_dir()
     md_path = resumes_dir / f"{stem}.md"
     pdf_path = resumes_dir / f"{stem}.pdf"

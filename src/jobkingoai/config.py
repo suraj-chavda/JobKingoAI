@@ -30,20 +30,39 @@ PROVIDER_ENV_VARS: Dict[str, str] = {
 }
 
 
+def get_project_root() -> Optional[Path]:
+    """Return the JobKingoAI project root when running from a local workspace."""
+    cwd = Path.cwd()
+    if (cwd / "pyproject.toml").exists() or (cwd / "src" / "jobkingoai").exists():
+        return cwd
+    pkg_root = Path(__file__).resolve().parents[2]
+    if (pkg_root / "pyproject.toml").exists() and (pkg_root / "src" / "jobkingoai").exists():
+        return pkg_root
+    return None
+
+
 def get_app_dir() -> Path:
-    """Return cross-platform JobKingoAI data/config directory."""
+    """Return cross-platform JobKingoAI data/config directory (project .jobkingoai/ when in workspace)."""
     override = os.environ.get("JOBKINGOAI_HOME")
     if override:
         base = Path(override).expanduser()
     else:
-        base = Path(user_data_dir("jobkingoai", appauthor=False))
+        proj = get_project_root()
+        if proj is not None:
+            base = proj / ".jobkingoai"
+        else:
+            base = Path(user_data_dir("jobkingoai", appauthor=False))
     base.mkdir(parents=True, exist_ok=True)
     return base
 
 
 def get_resumes_dir() -> Path:
     """Return directory where generated PDF/Markdown resumes are stored."""
-    resumes_dir = get_app_dir() / "resumes"
+    if os.environ.get("JOBKINGOAI_HOME"):
+        resumes_dir = get_app_dir() / "resumes"
+    else:
+        proj = get_project_root()
+        resumes_dir = (proj / "resumes") if proj is not None else (get_app_dir() / "resumes")
     resumes_dir.mkdir(parents=True, exist_ok=True)
     return resumes_dir
 
