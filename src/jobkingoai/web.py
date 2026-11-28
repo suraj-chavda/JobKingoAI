@@ -201,11 +201,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
     }
 
-    .chat-shell { display: flex; flex-direction: column; height: calc(100vh - 200px); min-height: 400px; max-height: 660px; }
-    .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 14px; }
-    .msg { padding: 10px 14px; border-radius: 12px; max-width: 78%; white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; animation: fadeUp 0.22s var(--ease) both; }
-    .msg.user { align-self: flex-end; background: var(--inv-bg); color: var(--inv-text); }
-    .msg.assistant { align-self: flex-start; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .chat-shell {
+      display: flex; flex-direction: column;
+      height: calc(100vh - 108px);
+      min-height: 460px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .chat-box {
+      flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+      padding: 20px 24px;
+    }
+    .msg-wrap { display: flex; flex-direction: column; gap: 4px; max-width: 74%; animation: fadeUp 0.22s var(--ease) both; }
+    .msg-wrap.user { align-self: flex-end; align-items: flex-end; }
+    .msg-wrap.assistant { align-self: flex-start; align-items: flex-start; }
+    .msg-role { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); padding: 0 4px; }
+    .msg { padding: 11px 15px; border-radius: 13px; white-space: pre-wrap; font-size: 13.5px; line-height: 1.58; }
+    .msg.user { background: var(--inv-bg); color: var(--inv-text); border-bottom-right-radius: 4px; }
+    .msg.assistant { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .chat-dock {
+      border-top: 1px solid var(--border);
+      background: rgba(9, 9, 11, 0.94);
+      backdrop-filter: blur(12px);
+      padding: 12px 18px 14px;
+    }
     .thinking {
       display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 10px;
       background: var(--surface-2); border: 1px solid var(--border); color: var(--text-secondary);
@@ -235,7 +256,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       main { padding: 14px 14px 56px; }
       .grid-metrics { grid-template-columns: repeat(2, 1fr); }
       .pipeline { grid-template-columns: 1fr; }
-      .msg { max-width: 92%; }
+      .msg-wrap { max-width: 92%; }
+      .chat-shell { height: calc(100vh - 88px); }
+      .chat-box { padding: 14px; }
+      .chat-dock { padding: 10px 12px; }
     }
   </style>
 </head>
@@ -389,22 +413,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </section>
 
         <section id="tab-chat" class="hidden">
-          <div class="row" style="margin-bottom:10px;">
-            <span class="section-meta">Quick prompts:</span>
-            <button class="chip" onclick="sendChip('find jobs for me')">Find jobs for me</button>
-            <button class="chip" onclick="sendChip('generate resume')">Generate resume</button>
-            <button class="chip" onclick="sendChip('show analytics')">Show analytics</button>
-            <button class="chip" onclick="sendChip('interview 1')">Interview prep #1</button>
-          </div>
-          <div class="card chat-shell">
+          <div class="chat-shell">
             <div class="chat-box" id="chat-box"></div>
-            <div id="chat-thinking" class="thinking hidden" style="margin-bottom:10px;">
-              <div class="dots"><span></span><span></span><span></span></div>
-              <span>Thinking and executing request...</span>
-            </div>
-            <div class="row" style="margin-bottom:0;">
-              <input id="chat-in" type="text" placeholder="Ask anything or run commands naturally..." onkeydown="if(event.key==='Enter')sendChat()" />
-              <button id="chat-btn" class="btn" onclick="sendChat()">Send</button>
+            <div class="chat-dock">
+              <div id="chat-thinking" class="thinking hidden" style="margin-bottom:10px;">
+                <div class="dots"><span></span><span></span><span></span></div>
+                <span>Thinking and executing request...</span>
+              </div>
+              <div class="row" style="margin-bottom:8px;">
+                <button class="chip" onclick="sendChip('find jobs for me')">Find jobs for me</button>
+                <button class="chip" onclick="sendChip('generate resume')">Generate resume</button>
+                <button class="chip" onclick="sendChip('show analytics')">Show analytics</button>
+                <button class="chip" onclick="sendChip('interview 1')">Interview prep #1</button>
+              </div>
+              <div class="row" style="margin-bottom:0;">
+                <input id="chat-in" type="text" placeholder="Ask anything or run commands naturally..." onkeydown="if(event.key==='Enter')sendChat()" />
+                <button id="chat-btn" class="btn" onclick="sendChat()">Send</button>
+              </div>
             </div>
           </div>
         </section>
@@ -776,8 +801,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         const box = document.getElementById('chat-box');
         box.innerHTML = hist.length
-          ? hist.map(m => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join('')
-          : '<div class="empty-state">Start a conversation below or click a quick prompt above.</div>';
+          ? hist.map(m => `
+            <div class="msg-wrap ${m.role}">
+              <span class="msg-role">${m.role === 'user' ? 'You' : 'JobKingoAI'}</span>
+              <div class="msg ${m.role}">${esc(m.content)}</div>
+            </div>`).join('')
+          : '<div class="empty-state">Start a conversation below or click a quick prompt.</div>';
         box.scrollTop = box.scrollHeight;
 
         document.getElementById('resumes-list').innerHTML = resumes.length
@@ -846,7 +875,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const msg = inp.value.trim(); if (!msg) return; inp.value = '';
       btn.disabled = true; think.classList.remove('hidden');
       const box = document.getElementById('chat-box');
-      box.insertAdjacentHTML('beforeend', `<div class="msg user">${esc(msg)}</div>`);
+      box.insertAdjacentHTML('beforeend', `<div class="msg-wrap user"><span class="msg-role">You</span><div class="msg user">${esc(msg)}</div></div>`);
       box.scrollTop = box.scrollHeight;
       try { await api('/api/chat', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({message: msg}) }); await loadAll(); }
       catch (err) { showBanner('Chat error: ' + err.message); }
