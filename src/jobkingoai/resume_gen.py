@@ -16,8 +16,10 @@ from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.platypus import (
+    Frame,
     HRFlowable,
     KeepTogether,
+    PageTemplate,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -168,14 +170,16 @@ RESUME TEXT:
 
 
 def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListing]) -> str:
+    clean_li = re.sub(r"^https?://(www\.)?", "", profile.linkedin_url.strip()) if profile.linkedin_url else ""
+    clean_gh = re.sub(r"^https?://(www\.)?", "", profile.github_url.strip()) if profile.github_url else ""
     links = " | ".join(
         x
         for x in [
             profile.location,
             profile.phone,
             profile.email,
-            profile.linkedin_url,
-            profile.github_url,
+            clean_li,
+            clean_gh,
         ]
         if x
     )
@@ -366,15 +370,32 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     markdown_text = sanitize_human_text(markdown_text)
 
+    margin_x = 0.60 * inch
+    margin_y = 0.52 * inch
+    avail_width = LETTER[0] - 2 * margin_x
+    avail_height = LETTER[1] - 2 * margin_y
+
     doc = SimpleDocTemplate(
         str(output_path),
         pagesize=LETTER,
-        leftMargin=0.60 * inch,
-        rightMargin=0.60 * inch,
-        topMargin=0.52 * inch,
-        bottomMargin=0.52 * inch,
+        leftMargin=margin_x,
+        rightMargin=margin_x,
+        topMargin=margin_y,
+        bottomMargin=margin_y,
     )
-    avail_width = LETTER[0] - 1.20 * inch
+    # Zero-padding Frame ensures Paragraph, Table, and HRFlowable share exact left/right edges
+    frame = Frame(
+        margin_x,
+        margin_y,
+        avail_width,
+        avail_height,
+        leftPadding=0,
+        rightPadding=0,
+        topPadding=0,
+        bottomPadding=0,
+        id="normal",
+    )
+    doc.addPageTemplates([PageTemplate(id="resume", frames=[frame])])
 
     name_style = ParagraphStyle(
         "IIT_Name",
@@ -420,7 +441,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         fontSize=9.2,
         leading=12.4,
         textColor=colors.black,
-        alignment=TA_LEFT,
+        alignment=TA_JUSTIFY,
         spaceAfter=3.0,
     )
     bullet_style = ParagraphStyle(
@@ -429,8 +450,8 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         fontSize=9.2,
         leading=12.2,
         textColor=colors.black,
-        alignment=TA_LEFT,
-        leftIndent=12,
+        alignment=TA_JUSTIFY,
+        leftIndent=11,
         firstLineIndent=-8,
         spaceAfter=2.2,
     )
@@ -493,7 +514,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         nonlocal skill_rows
         if not skill_rows:
             return
-        tbl = Table(skill_rows, colWidths=[1.40 * inch, avail_width - 1.40 * inch])
+        tbl = Table(skill_rows, colWidths=[0.95 * inch, avail_width - 0.95 * inch])
         tbl.setStyle(
             TableStyle(
                 [
