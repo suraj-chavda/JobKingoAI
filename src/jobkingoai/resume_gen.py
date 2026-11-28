@@ -371,7 +371,7 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     markdown_text = sanitize_human_text(markdown_text)
 
     margin_x = 0.60 * inch
-    margin_y = 0.52 * inch
+    margin_y = 0.55 * inch
     avail_width = LETTER[0] - 2 * margin_x
     avail_height = LETTER[1] - 2 * margin_y
 
@@ -398,108 +398,108 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
     doc.addPageTemplates([PageTemplate(id="resume", frames=[frame])])
 
     name_style = ParagraphStyle(
-        "IIT_Name",
-        fontName="Times-Bold",
-        fontSize=16.5,
-        leading=20,
+        "ATS_Name",
+        fontName="Helvetica-Bold",
+        fontSize=18,
+        leading=22,
         textColor=colors.black,
         alignment=TA_CENTER,
         spaceAfter=2,
     )
     subtitle_style = ParagraphStyle(
-        "IIT_Subtitle",
-        fontName="Times-Italic",
-        fontSize=10.2,
-        leading=13,
-        textColor=colors.black,
+        "ATS_Subtitle",
+        fontName="Helvetica-Oblique",
+        fontSize=11,
+        leading=14,
+        textColor=colors.HexColor("#1F2937"),
         alignment=TA_CENTER,
-        spaceAfter=2,
+        spaceAfter=3,
     )
     contact_style = ParagraphStyle(
-        "IIT_Contact",
-        fontName="Times-Roman",
-        fontSize=9.0,
-        leading=12,
-        textColor=colors.black,
+        "ATS_Contact",
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=13,
+        textColor=colors.HexColor("#111827"),
         alignment=TA_CENTER,
-        spaceAfter=4,
+        spaceAfter=5,
     )
     section_style = ParagraphStyle(
-        "IIT_Section",
-        fontName="Times-Bold",
-        fontSize=10.2,
-        leading=13,
+        "ATS_Section",
+        fontName="Helvetica-Bold",
+        fontSize=11,
+        leading=14,
         textColor=colors.black,
         alignment=TA_LEFT,
-        spaceBefore=8,
-        spaceAfter=1.5,
+        spaceBefore=10,
+        spaceAfter=2,
         keepWithNext=True,
     )
     body_style = ParagraphStyle(
-        "IIT_Body",
-        fontName="Times-Roman",
-        fontSize=9.2,
-        leading=12.4,
+        "ATS_Body",
+        fontName="Helvetica",
+        fontSize=10,
+        leading=13.5,
         textColor=colors.black,
         alignment=TA_JUSTIFY,
-        spaceAfter=3.0,
+        spaceAfter=3.5,
     )
     bullet_style = ParagraphStyle(
-        "IIT_Bullet",
-        fontName="Times-Roman",
-        fontSize=9.2,
-        leading=12.2,
+        "ATS_Bullet",
+        fontName="Helvetica",
+        fontSize=10,
+        leading=13.5,
         textColor=colors.black,
-        alignment=TA_JUSTIFY,
-        leftIndent=11,
+        alignment=TA_LEFT,
+        leftIndent=12,
         firstLineIndent=-8,
-        spaceAfter=2.2,
+        spaceAfter=2.5,
     )
     row_left_bold = ParagraphStyle(
-        "IIT_RowLeftBold",
-        fontName="Times-Bold",
-        fontSize=9.5,
-        leading=11.8,
+        "ATS_RowLeftBold",
+        fontName="Helvetica-Bold",
+        fontSize=10,
+        leading=13,
         textColor=colors.black,
         alignment=TA_LEFT,
     )
     row_left_italic = ParagraphStyle(
-        "IIT_RowLeftItalic",
-        fontName="Times-Italic",
-        fontSize=9.2,
-        leading=11.5,
-        textColor=colors.black,
+        "ATS_RowLeftItalic",
+        fontName="Helvetica-Oblique",
+        fontSize=9.5,
+        leading=12.5,
+        textColor=colors.HexColor("#1F2937"),
         alignment=TA_LEFT,
     )
     row_right_reg = ParagraphStyle(
-        "IIT_RowRightReg",
-        fontName="Times-Roman",
-        fontSize=9.2,
-        leading=11.8,
-        textColor=colors.black,
+        "ATS_RowRightReg",
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=13,
+        textColor=colors.HexColor("#1F2937"),
         alignment=TA_RIGHT,
     )
     row_right_italic = ParagraphStyle(
-        "IIT_RowRightItalic",
-        fontName="Times-Italic",
-        fontSize=9.0,
-        leading=11.5,
-        textColor=colors.black,
+        "ATS_RowRightItalic",
+        fontName="Helvetica-Oblique",
+        fontSize=9.5,
+        leading=12.5,
+        textColor=colors.HexColor("#1F2937"),
         alignment=TA_RIGHT,
     )
     skill_cat_style = ParagraphStyle(
-        "IIT_SkillCat",
-        fontName="Times-Bold",
-        fontSize=9.2,
-        leading=12.0,
+        "ATS_SkillCat",
+        fontName="Helvetica-Bold",
+        fontSize=10,
+        leading=13.5,
         textColor=colors.black,
         alignment=TA_LEFT,
     )
     skill_val_style = ParagraphStyle(
-        "IIT_SkillVal",
-        fontName="Times-Roman",
-        fontSize=9.2,
-        leading=12.0,
+        "ATS_SkillVal",
+        fontName="Helvetica",
+        fontSize=10,
+        leading=13.5,
         textColor=colors.black,
         alignment=TA_LEFT,
     )
@@ -514,15 +514,15 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
         nonlocal skill_rows
         if not skill_rows:
             return
-        tbl = Table(skill_rows, colWidths=[0.95 * inch, avail_width - 0.95 * inch])
+        tbl = Table(skill_rows, colWidths=[1.05 * inch, avail_width - 1.05 * inch])
         tbl.setStyle(
             TableStyle(
                 [
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
                     ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-                    ("TOPPADDING", (0, 0), (-1, -1), 1.5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                    ("TOPPADDING", (0, 0), (-1, -1), 2),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
                 ]
             )
         )
@@ -599,8 +599,8 @@ def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
                         ("LEFTPADDING", (0, 0), (-1, -1), 0),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                        ("TOPPADDING", (0, 0), (-1, -1), 4),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
                     ]
                 )
             )
