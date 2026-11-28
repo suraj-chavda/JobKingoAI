@@ -17,6 +17,7 @@ class CandidateProfile:
     headline: str = ""
     summary: str = ""
     skills: List[str] = field(default_factory=list)
+    skills_text: str = ""
     target_roles: List[str] = field(default_factory=list)
     experience_years: int = 0
     experience_text: str = ""

@@ -158,6 +158,7 @@ RESUME TEXT:
         headline=headline,
         experience_years=exp_years,
         skills=skills[:35],
+        skills_text="\n".join(skills_lines),
         target_roles=[headline] if headline else [],
         summary=summary_txt or resume_text[:500],
         experience_text=exp_txt or resume_text[:2000],
@@ -190,6 +191,11 @@ def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListin
         if profile.experience_years > 0
         else "hands-on experience"
     )
+    skills_block = (
+        profile.skills_text.strip()
+        if profile.skills_text.strip()
+        else f"**Core:** {skills_str}"
+    )
     parts = [
         f"# {profile.full_name or 'Candidate Name'}",
         f"*{headline}*",
@@ -200,7 +206,7 @@ def _fallback_resume_markdown(profile: CandidateProfile, job: Optional[JobListin
         or f"{headline} with {exp_phrase} building production software systems.",
         "",
         "## SKILLS",
-        f"**Core:** {skills_str}",
+        skills_block,
         "",
         "## EXPERIENCE",
         profile.experience_text or "- Built and shipped production web applications and backend services.",
