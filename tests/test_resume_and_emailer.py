@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from jobkingoai.emailer import send_application_email
+from jobkingoai.emailer import build_gmail_compose_url, build_mailto_url, send_application_email
 from jobkingoai.models import CandidateProfile, JobListing, SMTPConfig
 from jobkingoai.resume_gen import (
     export_markdown_to_pdf,
@@ -75,3 +75,9 @@ async def test_resume_pdf_and_dry_run_email(tmp_path: Path, monkeypatch) -> None
     )
     assert ok_bad is False
     assert "placeholder" in msg_bad.lower()
+
+    ok_m, uri = build_mailto_url("careers@deeptech.io", "Application", "Hi DeepTech team, attached is my resume.")
+    assert ok_m is True and uri.startswith("mailto:careers%40deeptech.io?")
+    ok_g, gurl = build_gmail_compose_url("careers@deeptech.io", "Application", "Hi DeepTech team.")
+    assert ok_g is True and "mail.google.com" in gurl
+    assert build_mailto_url("careers@deeptech.io", "Hi [Company]", "Body")[0] is False

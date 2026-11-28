@@ -12,6 +12,7 @@ from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Optional, Tuple
+from urllib.parse import quote
 
 from jobkingoai.config import get_outbox_dir
 from jobkingoai.logging_config import get_logger
@@ -147,3 +148,36 @@ def send_application_email(
     except Exception as exc:
         logger.error(f"Failed to send email: {exc}", extra={"to_email": to_email, "status": "Failed"})
         return False, f"Failed to send email: {exc}"
+
+
+def build_mailto_url(to_email: str, subject: str, body: str) -> Tuple[bool, str]:
+    """Build a placeholder-free mailto: URI for opening in the user's local/mobile mail app."""
+    email_ok, email_reason = verify_recruiter_email(to_email, check_dns=False)
+    if not email_ok:
+        return False, f"Blocked: {email_reason}"
+    placeholders = find_placeholders(f"{subject}\n{body}")
+    if placeholders:
+        return False, f"Blocked: unresolved placeholder(s): {', '.join(placeholders[:5])}"
+    uri = (
+        f"mailto:{quote(to_email.strip())}"
+        f"?subject={quote(subject.strip())}"
+        f"&body={quote(body.strip())}"
+    )
+    return True, uri
+
+
+def build_gmail_compose_url(to_email: str, subject: str, body: str) -> Tuple[bool, str]:
+    """Build a placeholder-free Gmail web compose URL."""
+    email_ok, email_reason = verify_recruiter_email(to_email, check_dns=False)
+    if not email_ok:
+        return False, f"Blocked: {email_reason}"
+    placeholders = find_placeholders(f"{subject}\n{body}")
+    if placeholders:
+        return False, f"Blocked: unresolved placeholder(s): {', '.join(placeholders[:5])}"
+    url = (
+        "https://mail.google.com/mail/?view=cm&fs=1"
+        f"&to={quote(to_email.strip())}"
+        f"&su={quote(subject.strip())}"
+        f"&body={quote(body.strip())}"
+    )
+    return True, url

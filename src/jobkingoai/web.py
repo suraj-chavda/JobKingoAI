@@ -16,7 +16,7 @@ from jobkingoai import __app_name__, __version__
 from jobkingoai.chat import route_chat_message
 from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, get_resumes_dir, mask_secret
 from jobkingoai.database import JobDatabase
-from jobkingoai.emailer import send_application_email, test_smtp_connection
+from jobkingoai.emailer import build_gmail_compose_url, build_mailto_url, send_application_email, test_smtp_connection
 from jobkingoai.followup import draft_followup_email, send_followup_email
 from jobkingoai.interview import generate_interview_prep
 from jobkingoai.job_fetcher import fetch_jobs_for_profile, fetch_latest_jobs
@@ -520,8 +520,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <button id="dp-rewrite-btn" class="btn btn-ghost btn-sm" onclick="aiRewritePaneEmail()">AI Rewrite</button>
                   </div>
                   <div class="row" style="margin-bottom:0;justify-content:flex-end;">
-                    <button class="btn btn-ghost btn-sm" onclick="generateJobResume(currentJobIdx, this)">Rebuild PDF</button>
-                    <button id="dp-send-btn" class="btn btn-sm" onclick="sendPaneApply()">Confirm & Send</button>
+                    <a id="dp-dl-pdf" class="btn btn-ghost btn-sm" href="#" target="_blank">Download PDF</a>
+                    <button class="btn btn-ghost btn-sm" onclick="openMailtoApply('mailto')">Open Mail App</button>
+                    <button class="btn btn-royal btn-sm" onclick="openMailtoApply('gmail')">Open in Gmail</button>
+                    <button id="dp-send-btn" class="btn btn-sm" onclick="sendPaneApply()">Send via SMTP</button>
                   </div>
                 </div>
               </div>
@@ -909,8 +911,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('dp-to').value = data.to_email || '';
         document.getElementById('dp-subj').value = data.subject || '';
         document.getElementById('dp-body').value = data.body || '';
-        document.getElementById('dp-pdf').textContent = 'Attached PDF: ' + data.pdf_file;
+        document.getElementById('dp-pdf').textContent = 'Attached PDF: ' + data.pdf_file + ' (attach manually if using Mailto/Gmail)';
+        document.getElementById('dp-dl-pdf').href = '/api/resumes/download?file=' + encodeURIComponent(data.pdf_file);
       } catch (err) { showBanner(err.message); }
+    }
+
+    async function openMailtoApply(mode) {
+      if (!currentJobIdx) return;
+      try {
+        const res = await api('/api/apply/mailto', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            job_index: currentJobIdx,
+            mode: mode,
+            to_email: document.getElementById('dp-to').value,
+            subject: document.getElementById('dp-subj').value,
+            body: document.getElementById('dp-body').value,
+            pdf_path: currentPrepPdf,
+          })
+        });
+        window.open(res.url, '_blank');
+        showBanner('Opened ' + (mode === 'gmail' ? 'Gmail' : 'Mail app') + '! Attach your downloaded PDF and hit Send.');
+        await loadAll();
+      } catch (err) { showBanner('Mailto blocked: ' + err.message); }
     }
 
     function quickRewrite(instr) { document.getElementById('dp-ai-instr').value = instr; aiRewritePaneEmail(); }
@@ -1708,6 +1731,40 @@ def dispatch_web_request(
                     )
                 )
                 return 200, "application/json; charset=utf-8", {"ok": True, "message": msg}
+
+            if clean_path == "/api/apply/mailto":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "Job not found"}
+                job = jobs[idx]
+                to_email = str(data.get("to_email", "")).strip()
+                subject = str(data.get("subject", "")).strip()
+                ebody = str(data.get("body", "")).strip()
+                pdf_path = Path(str(data.get("pdf_path", "")))
+                mode = str(data.get("mode", "mailto")).lower()
+                ok_url, url_or_err = (
+                    build_gmail_compose_url(to_email, subject, ebody)
+                    if mode == "gmail"
+                    else build_mailto_url(to_email, subject, ebody)
+                )
+                if not ok_url:
+                    return 400, "application/json; charset=utf-8", {"error": url_or_err}
+                ctx.db.record_application(
+                    ApplicationRecord(
+                        job_id=job.id,
+                        job_title=job.title,
+                        company=job.company,
+                        apply_email=to_email,
+                        apply_url=job.url,
+                        match_score=job.match_score,
+                        status="Mailto",
+                        resume_path=str(pdf_path),
+                        cover_letter=ebody,
+                        notes=f"Opened {mode} draft; attach {pdf_path.name}",
+                    )
+                )
+                return 200, "application/json; charset=utf-8", {"ok": True, "url": url_or_err}
 
             if clean_path == "/api/bulk/prepare":
                 indices = data.get("job_indices") or []

@@ -19,7 +19,7 @@ from jobkingoai import __app_name__, __version__
 from jobkingoai.chat import route_chat_message
 from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, mask_secret
 from jobkingoai.database import JobDatabase
-from jobkingoai.emailer import send_application_email, test_smtp_connection
+from jobkingoai.emailer import build_mailto_url, send_application_email, test_smtp_connection
 from jobkingoai.followup import draft_followup_email, send_followup_email
 from jobkingoai.interview import generate_interview_prep
 from jobkingoai.job_fetcher import fetch_jobs_for_profile, fetch_latest_jobs, scrape_company_contact
@@ -801,9 +801,10 @@ class JobKingoAIShell:
 
             is_save_only = not bool(prep.to_email.strip())
             primary_action = "save" if is_save_only else "send"
+            choices = [primary_action, "edit", "cancel"] if is_save_only else [primary_action, "mailto", "edit", "cancel"]
             choice = Prompt.ask(
                 "Action",
-                choices=[primary_action, "edit", "cancel"],
+                choices=choices,
                 default="save" if is_save_only else ("edit" if (placeholders or not prep.report.passed) else "send"),
             )
             if choice == "cancel":
@@ -812,6 +813,28 @@ class JobKingoAIShell:
             if choice == "edit":
                 self._edit_prepared(prep)
                 continue
+            if choice == "mailto":
+                ok_uri, uri_or_err = build_mailto_url(prep.to_email, prep.subject, prep.body)
+                if not ok_uri:
+                    console.print(f"[red]{uri_or_err}[/]")
+                    continue
+                webbrowser.open(uri_or_err)
+                self.db.record_application(
+                    ApplicationRecord(
+                        job_id=prep.job.id,
+                        job_title=prep.job.title,
+                        company=prep.job.company,
+                        apply_email=prep.to_email,
+                        apply_url=prep.job.url,
+                        match_score=prep.job.match_score,
+                        status="Mailto",
+                        resume_path=str(prep.pdf_path),
+                        cover_letter=prep.body,
+                        notes=f"Opened mailto draft; attach {prep.pdf_path.name}",
+                    )
+                )
+                console.print(f"[green]Opened in your mail app![/] Remember to attach: [bold]{prep.pdf_path}[/]")
+                return
             if not is_save_only:
                 if placeholders:
                     console.print("[red]Cannot send an email containing placeholders. Please edit it first.[/]")
