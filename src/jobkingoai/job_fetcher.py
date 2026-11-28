@@ -10,7 +10,11 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from bs4 import BeautifulSoup
 
+from jobkingoai.logging_config import get_logger
 from jobkingoai.models import CandidateProfile, JobListing
+from jobkingoai.retry import async_retry
+
+logger = get_logger("jobkingoai.job_fetcher")
 
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}")
 IGNORED_EMAIL_DOMAINS = {
@@ -51,6 +55,47 @@ def extract_apply_email(text: str) -> str:
             continue
         return email
     return ""
+
+
+def normalize_job_key(title: str, company: str) -> str:
+    """Create a canonical deduplication key across job boards."""
+    t = re.sub(r"\((?:remote|hybrid|onsite|us|eu|global)[^)]*\)", "", title.lower())
+    t = re.sub(r"[^a-z0-9]+", " ", t).strip()
+    c = re.sub(r"\b(?:inc|llc|ltd|corp|co|gmbh|technologies|labs)\b", "", company.lower())
+    c = re.sub(r"[^a-z0-9]+", " ", c).strip()
+    return f"{c}::{t}"
+
+
+def _job_richness(job: JobListing) -> Tuple[int, int, int]:
+    return (
+        1 if job.apply_email else 0,
+        1 if job.salary else 0,
+        len(job.description or ""),
+    )
+
+
+def deduplicate_jobs(jobs: List[JobListing]) -> List[JobListing]:
+    """Deduplicate jobs across sources, keeping the richest metadata record."""
+    best: Dict[str, JobListing] = {}
+    for job in jobs:
+        key = normalize_job_key(job.title, job.company)
+        job.normalized_key = key
+        existing = best.get(key)
+        if existing is None:
+            best[key] = job
+            continue
+        if _job_richness(job) > _job_richness(existing):
+            if not job.apply_email and existing.apply_email:
+                job.apply_email = existing.apply_email
+            if not job.salary and existing.salary:
+                job.salary = existing.salary
+            best[key] = job
+        else:
+            if not existing.apply_email and job.apply_email:
+                existing.apply_email = job.apply_email
+            if not existing.salary and job.salary:
+                existing.salary = job.salary
+    return list(best.values())
 
 
 def _make_id(source: str, raw_id: Any, title: str, company: str) -> str:
@@ -227,12 +272,14 @@ async def fetch_latest_jobs(
             if remote_only and not job.remote:
                 continue
             dedup_key = (job.title.lower().strip(), job.company.lower().strip())
+            dedup_key = normalize_job_key(job.title, job.company)
+            job.normalized_key = dedup_key
             if dedup_key in seen_keys:
                 continue
             seen_keys.add(dedup_key)
             all_jobs.append(job)
 
-    return all_jobs, warnings
+    return deduplicate_jobs(all_jobs), warnings
 
 
 def build_profile_queries(profile: CandidateProfile) -> List[str]:
@@ -317,8 +364,9 @@ async def fetch_jobs_for_profile(
         jobs, warnings = res
         all_warnings.extend(warnings)
         for j in jobs:
-            key = (j.title.lower().strip(), j.company.lower().strip())
+            key = normalize_job_key(j.title, j.company)
+            j.normalized_key = key
             if key not in seen:
                 seen.add(key)
                 merged.append(j)
-    return merged, all_warnings
+    return deduplicate_jobs(merged), all_warnings

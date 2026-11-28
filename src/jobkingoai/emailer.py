@@ -2,19 +2,34 @@
 
 from __future__ import annotations
 
+import html
 import re
 import smtplib
 from datetime import datetime
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formataddr
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Optional, Tuple
 
 from jobkingoai.config import get_outbox_dir
+from jobkingoai.logging_config import get_logger
 from jobkingoai.models import SMTPConfig
-from jobkingoai.validator import find_placeholders
+from jobkingoai.validator import find_placeholders, verify_recruiter_email
+
+logger = get_logger("jobkingoai.emailer")
+
+
+def _body_to_html(body: str) -> str:
+    escaped = html.escape(body.strip())
+    paragraphs = [f"<p>{p.replace(chr(10), '<br>')}</p>" for p in escaped.split("\n\n") if p.strip()]
+    joined = "\n".join(paragraphs) if paragraphs else f"<p>{escaped}</p>"
+    return (
+        "<!DOCTYPE html><html><body style=\"font-family: -apple-system, BlinkMacSystemFont, "
+        "'Segoe UI', Roboto, Arial, sans-serif; line-height: 1.5; color: #111827;\">"
+        f"{joined}</body></html>"
+    )
 
 
 def _build_message(
@@ -26,20 +41,28 @@ def _build_message(
     candidate_name: str = "",
     reply_to: str = "",
 ) -> MIMEMultipart:
-    msg = MIMEMultipart()
+    msg = MIMEMultipart("mixed")
     sender_name = smtp_cfg.from_name or candidate_name or "Job Applicant"
-    msg["From"] = formataddr((sender_name, smtp_cfg.username or reply_to or "applicant@localhost"))
-    msg["To"] = to_email
-    msg["Subject"] = subject
-    if reply_to:
-        msg["Reply-To"] = reply_to
+    sender_email = smtp_cfg.username or reply_to or "applicant@localhost"
+    domain = sender_email.split("@")[-1] if "@" in sender_email else "localhost"
 
-    msg.attach(MIMEText(body, "plain", "utf-8"))
+    msg["From"] = formataddr((sender_name, sender_email))
+    msg["To"] = to_email.strip()
+    msg["Subject"] = subject.strip()
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
+    if reply_to:
+        msg["Reply-To"] = reply_to.strip()
+
+    alt = MIMEMultipart("alternative")
+    alt.attach(MIMEText(body, "plain", "utf-8"))
+    alt.attach(MIMEText(_body_to_html(body), "html", "utf-8"))
+    msg.attach(alt)
 
     if attachment_path and Path(attachment_path).exists():
         path = Path(attachment_path)
         with path.open("rb") as fh:
-            part = MIMEApplication(fh.read(), Name=path.name)
+            part = MIMEApplication(fh.read(), _subtype="pdf", Name=path.name)
         part["Content-Disposition"] = f'attachment; filename="{path.name}"'
         msg.attach(part)
     return msg
@@ -60,6 +83,7 @@ def test_smtp_connection(smtp_cfg: SMTPConfig) -> Tuple[bool, str]:
             server.login(smtp_cfg.username, smtp_cfg.password)
         return True, f"SMTP login succeeded for {smtp_cfg.username} ({smtp_cfg.host}:{smtp_cfg.port})"
     except Exception as exc:
+        logger.warning(f"SMTP test failed: {exc}")
         return False, f"SMTP error: {exc}"
 
 
@@ -71,13 +95,17 @@ def send_application_email(
     attachment_path: Optional[Path] = None,
     candidate_name: str = "",
     candidate_email: str = "",
+    verify_dns: bool = False,
 ) -> Tuple[bool, str]:
-    """Send an application email via SMTP, or save to Dry-Run outbox when dry_run=True."""
-    if not to_email or "@" not in to_email:
-        return False, "Invalid or missing company email address."
+    """Send an application email via SMTP, or save RFC822 .eml preview when dry_run=True."""
+    email_ok, email_reason = verify_recruiter_email(to_email, check_dns=verify_dns)
+    if not email_ok:
+        logger.warning("Recruiter email verification failed", extra={"to_email": to_email})
+        return False, f"Blocked: {email_reason}"
 
     placeholders = find_placeholders(f"{subject}\n{body}")
     if placeholders:
+        logger.warning("Blocked email containing placeholders", extra={"to_email": to_email})
         return (
             False,
             f"Blocked: email contains unresolved placeholder(s): {', '.join(placeholders[:5])}",
@@ -97,10 +125,8 @@ def send_application_email(
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_to = re.sub(r"[^a-zA-Z0-9._-]+", "_", to_email)
         out_path = get_outbox_dir() / f"dryrun_{safe_to}_{ts}.eml"
-        out_path.write_text(
-            f"TO: {to_email}\nSUBJECT: {subject}\nATTACHMENT: {attachment_path or 'None'}\n\n{body}\n",
-            encoding="utf-8",
-        )
+        out_path.write_text(msg.as_string(), encoding="utf-8")
+        logger.info("Saved dry-run MIME email", extra={"to_email": to_email, "status": "Dry-Run"})
         return True, f"Dry-Run preview saved: {out_path.name}"
 
     if not smtp_cfg.is_configured():
@@ -116,6 +142,8 @@ def send_application_email(
         with server:
             server.login(smtp_cfg.username, smtp_cfg.password)
             server.send_message(msg)
+        logger.info("Sent application email", extra={"to_email": to_email, "status": "Emailed"})
         return True, f"Email sent to {to_email}"
     except Exception as exc:
+        logger.error(f"Failed to send email: {exc}", extra={"to_email": to_email, "status": "Failed"})
         return False, f"Failed to send email: {exc}"

@@ -7,6 +7,10 @@ from typing import Any, Dict, Optional, Tuple
 import httpx
 
 from jobkingoai.config import AppConfig
+from jobkingoai.logging_config import get_logger
+from jobkingoai.retry import async_retry
+
+logger = get_logger("jobkingoai.llm")
 
 
 class LLMError(RuntimeError):
@@ -119,9 +123,16 @@ class LLMClient:
         if json_mode and prov in ("openai", "groq"):
             payload["response_format"] = {"type": "json_object"}
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, headers=headers, json=payload)
+        async def _send() -> httpx.Response:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                r = await client.post(url, headers=headers, json=payload)
+                if r.status_code in (408, 429, 500, 502, 503, 504):
+                    r.raise_for_status()
+                return r
+
+        resp = await async_retry(_send)
         if resp.status_code >= 400:
+            logger.error(f"{prov} API error ({resp.status_code})", extra={"provider": prov})
             raise LLMError(f"{prov} API error ({resp.status_code}): {resp.text[:300]}")
         data = resp.json()
         try:
@@ -158,9 +169,16 @@ class LLMClient:
             "contents": contents,
             "generationConfig": gen_config,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, json=payload)
+        async def _send() -> httpx.Response:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                r = await client.post(url, json=payload)
+                if r.status_code in (408, 429, 500, 502, 503, 504):
+                    r.raise_for_status()
+                return r
+
+        resp = await async_retry(_send)
         if resp.status_code >= 400:
+            logger.error(f"Gemini API error ({resp.status_code})", extra={"provider": "gemini"})
             raise LLMError(f"Gemini API error ({resp.status_code}): {resp.text[:300]}")
         data = resp.json()
         try:
@@ -197,9 +215,16 @@ class LLMClient:
             "system": system_prompt,
             "messages": formatted,
         }
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            resp = await client.post(url, headers=headers, json=payload)
+        async def _send() -> httpx.Response:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                r = await client.post(url, headers=headers, json=payload)
+                if r.status_code in (408, 429, 500, 502, 503, 504):
+                    r.raise_for_status()
+                return r
+
+        resp = await async_retry(_send)
         if resp.status_code >= 400:
+            logger.error(f"Anthropic API error ({resp.status_code})", extra={"provider": "anthropic"})
             raise LLMError(f"Anthropic API error ({resp.status_code}): {resp.text[:300]}")
         data = resp.json()
         try:

@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import re
+import socket
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from jobkingoai.models import CandidateProfile, JobListing
+
+EMAIL_SYNTAX_RE = re.compile(r"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$")
+DISPOSABLE_EMAIL_DOMAINS = {
+    "mailinator.com",
+    "tempmail.com",
+    "10minutemail.com",
+    "guerrillamail.com",
+    "yopmail.com",
+    "trashmail.com",
+}
 
 AI_CLICHE_PATTERNS: List[str] = [
     r"\bdelve\b",
@@ -51,7 +62,35 @@ def find_placeholders(text: str) -> List[str]:
                 found.append(token)
     return found
 
-BLOCKED_EMAIL_PREFIXES = ("noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon")
+BLOCKED_EMAIL_PREFIXES = (
+    "noreply",
+    "no-reply",
+    "donotreply",
+    "do-not-reply",
+    "mailer-daemon",
+    "postmaster",
+    "bounce",
+)
+
+
+def verify_recruiter_email(email: str, check_dns: bool = False) -> Tuple[bool, str]:
+    """Verify recruiter/company email syntax, prefix, domain, and optional DNS resolution."""
+    cleaned = email.strip().lower()
+    if not cleaned or not EMAIL_SYNTAX_RE.match(cleaned):
+        return False, "Invalid email address syntax."
+    local, _, domain = cleaned.partition("@")
+    if any(local.startswith(p) for p in BLOCKED_EMAIL_PREFIXES):
+        return False, f"Blocked non-reply mailbox prefix '{local}'."
+    if domain in DISPOSABLE_EMAIL_DOMAINS:
+        return False, f"Disposable email domain '{domain}' is not allowed."
+    if check_dns:
+        try:
+            socket.getaddrinfo(domain, 25, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return False, f"Email domain '{domain}' does not resolve in DNS."
+        except OSError:
+            pass
+    return True, f"Verified recruiter email ({cleaned})."
 
 
 @dataclass
@@ -141,15 +180,14 @@ def validate_application(
     role_hit = any(t in cover_lower for t in role_tokens) if role_tokens else False
 
     email_clean = to_email.strip().lower()
-    email_valid = bool(email_clean and "@" in email_clean and "." in email_clean.split("@")[-1])
-    email_blocked = any(email_clean.startswith(p) for p in BLOCKED_EMAIL_PREFIXES)
+    email_ok, email_reason = verify_recruiter_email(email_clean, check_dns=False)
 
     align_pts = 0
     align_notes: List[str] = []
-    if email_valid and not email_blocked:
+    if email_ok:
         align_pts += 8
     else:
-        align_notes.append("Invalid or no-reply company email")
+        align_notes.append(email_reason)
     if company_hit:
         align_pts += 6
     else:
@@ -162,11 +200,11 @@ def validate_application(
     checks.append(
         RuleCheck(
             name="Company & Role Alignment",
-            status="PASS" if align_pts == 20 else ("FAIL" if not email_valid or email_blocked or not company_hit else "WARN"),
+            status="PASS" if align_pts == 20 else ("FAIL" if not email_ok or not company_hit else "WARN"),
             points=align_pts,
             max_points=20,
             detail="; ".join(align_notes) if align_notes else f"Targets {job.company} ({job.title}) cleanly.",
-            critical=(not email_valid or email_blocked),
+            critical=(not email_ok),
         )
     )
 

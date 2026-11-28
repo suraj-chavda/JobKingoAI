@@ -20,9 +20,11 @@ from jobkingoai.chat import route_chat_message
 from jobkingoai.config import AppConfig, PROVIDER_DEFAULTS, mask_secret
 from jobkingoai.database import JobDatabase
 from jobkingoai.emailer import send_application_email, test_smtp_connection
+from jobkingoai.followup import draft_followup_email, send_followup_email
+from jobkingoai.interview import generate_interview_prep
 from jobkingoai.job_fetcher import fetch_jobs_for_profile, fetch_latest_jobs, scrape_company_contact
 from jobkingoai.llm import LLMClient
-from jobkingoai.matcher import apply_fast_match, compute_ai_match
+from jobkingoai.matcher import apply_fast_match, compute_ai_match, compute_fast_match
 from jobkingoai.models import ApplicationRecord, JobListing
 from jobkingoai.resume_gen import (
     extract_text_from_file,
@@ -107,6 +109,11 @@ class JobKingoAIShell:
             ("/mail <email>", "Tailor resume & email for an existing recruiter/company email"),
             ("/bulk <1,2,3 | top>", "Prepare, review/modify, and bulk apply to jobs"),
             ("/tracker", "View your applied / emailed / saved jobs and update status"),
+            ("/pipeline", "Visualize your application pipeline stages"),
+            ("/analytics", "View conversion rates, match averages, and top skills"),
+            ("/interview <#>", "Generate tailored technical, STAR, & system-design prep"),
+            ("/followup", "Draft, review, and send follow-up emails for past applications"),
+            ("/web", "Launch responsive Web Dashboard (desktop, mobile, browser)"),
             ("/history", "Show recent saved chat conversation"),
             ("/clear", "Clear saved chat conversation history"),
             ("/help", "Show this command list"),
@@ -194,6 +201,16 @@ class JobKingoAIShell:
             self.cmd_bulk(" ".join(args))
         elif cmd in ("tracker", "t"):
             self.cmd_tracker()
+        elif cmd == "pipeline":
+            self.cmd_pipeline()
+        elif cmd == "analytics":
+            self.cmd_analytics()
+        elif cmd == "interview":
+            self.cmd_interview(args[0] if args else "")
+        elif cmd == "followup":
+            self.cmd_followup()
+        elif cmd == "web":
+            self.cmd_web()
         elif cmd.isdigit():
             self.cmd_view(cmd)
         else:
@@ -232,6 +249,11 @@ class JobKingoAIShell:
                     act.custom_email or act.arg, act.custom_context or raw
                 ),
                 "tracker": lambda: self.cmd_tracker(),
+                "pipeline": lambda: self.cmd_pipeline(),
+                "analytics": lambda: self.cmd_analytics(),
+                "interview": lambda: self.cmd_interview(act.arg),
+                "followup": lambda: self.cmd_followup(),
+                "web": lambda: self.cmd_web(),
                 "profile": lambda: self.cmd_profile(),
                 "keys": lambda: self.cmd_keys(),
                 "smtp": lambda: self.cmd_smtp(),
@@ -459,7 +481,14 @@ class JobKingoAIShell:
             f"Email: [yellow]{job.apply_email or 'Not listed'}[/]  |  URL: {job.url}"
         )
         console.print(f"Matched Skills: [green]{', '.join(job.matched_skills) or 'None'}[/]")
-        console.print(f"Missing Skills: [magenta]{', '.join(job.missing_skills) or 'None'}[/]\n")
+        console.print(f"Missing Skills: [magenta]{', '.join(job.missing_skills) or 'None'}[/]")
+        fast = compute_fast_match(self.config.profile, job)
+        console.print(f"Experience Fit: [cyan]{fast.experience_fit}[/]  |  Salary: [cyan]{fast.salary_fit}[/]")
+        if fast.skill_evidence:
+            console.print("[bold]Resume Skill Evidence:[/]")
+            for sk, lines in list(fast.skill_evidence.items())[:5]:
+                console.print(f"  [green]{sk}[/]: {lines[0]}")
+        console.print("")
         console.print(job.description[:1800] + ("..." if len(job.description) > 1800 else ""))
 
         if self.llm.is_ready() and Confirm.ask("\nRun AI Deep Match analysis?", default=False):
@@ -784,8 +813,12 @@ class JobKingoAIShell:
             if placeholders:
                 console.print("[red]Cannot send an email containing placeholders. Please edit it first.[/]")
                 continue
+            has_critical = any(c.critical for c in prep.report.checks)
+            if has_critical:
+                console.print("[red]Blocked by strict validation rules (critical check failed). Please edit or fix missing details.[/]")
+                continue
             if not prep.report.passed:
-                if not Confirm.ask("[red]Validation did not pass.[/] Force-send anyway?", default=False):
+                if not Confirm.ask("[yellow]Validation score below threshold.[/] Send anyway?", default=False):
                     continue
             ok, _status, msg = self._send_prepared(prep)
             console.print(f"[green]{msg}[/]" if ok else f"[red]{msg}[/]")
@@ -795,6 +828,19 @@ class JobKingoAIShell:
         job = self._get_job_by_num(num_str)
         if not job:
             return
+        existing = self.db.has_applied(
+            job_id=job.id,
+            apply_email=job.apply_email,
+            company=job.company,
+            title=job.title,
+        )
+        if existing:
+            console.print(
+                f"[yellow]Duplicate prevented:[/] You already have an application for "
+                f"[bold]{existing.job_title} @ {existing.company}[/] (status: {existing.status}, {existing.updated_at[:10]})."
+            )
+            if not Confirm.ask("Prepare a new application anyway?", default=False):
+                return
         console.print(f"\n[bold cyan]Auto-Apply:[/] {job.title} at {job.company}")
         mode = "DRY-RUN (saves .eml preview)" if self.config.smtp.dry_run else "LIVE SMTP"
         console.print(f"Mailer mode: [yellow]{mode}[/]")
@@ -909,7 +955,24 @@ class JobKingoAIShell:
             console.print("[yellow]No matching jobs selected.[/]")
             return
 
-        # Ensure core profile fields are populated before preparing bulk emails
+        # Ensure core profile fields are populated & filter duplicates
+        deduped_selected: List[JobListing] = []
+        for job in selected:
+            dup = self.db.has_applied(
+                job_id=job.id,
+                apply_email=job.apply_email,
+                company=job.company,
+                title=job.title,
+            )
+            if dup:
+                console.print(f"[dim]Skipping duplicate: {job.title} @ {job.company} (already {dup.status})[/]")
+                continue
+            deduped_selected.append(job)
+
+        if not deduped_selected:
+            console.print("[yellow]All selected jobs were already applied to.[/]")
+            return
+        selected = deduped_selected
         self._ask_missing_for_job(selected[0])
 
         queue: List[PreparedApplication] = []
@@ -1000,3 +1063,90 @@ class JobKingoAIShell:
                 a.updated_at[:16],
             )
         console.print(tbl)
+
+    def cmd_pipeline(self) -> None:
+        apps = self.db.list_applications()
+        if not apps:
+            console.print("[dim]No applications in pipeline yet.[/]")
+            return
+        stages = ["Saved", "Dry-Run", "Emailed", "Applied", "Interview", "Offer", "Rejected"]
+        tbl = Table(title="Application Pipeline", show_header=True, header_style="bold cyan")
+        tbl.add_column("Stage", style="bold", width=12)
+        tbl.add_column("Count", justify="right", width=7)
+        tbl.add_column("Applications")
+        for st in stages:
+            items = [a for a in apps if a.status == st]
+            if not items and st in ("Offer", "Rejected"):
+                continue
+            summary = ", ".join(f"{a.company} ({a.job_title[:22]})" for a in items[:5])
+            if len(items) > 5:
+                summary += f" +{len(items) - 5} more"
+            tbl.add_row(st, str(len(items)), summary or "[dim]-[/]")
+        console.print(tbl)
+
+    def cmd_analytics(self) -> None:
+        data = self.db.get_analytics()
+        tbl = Table(title="JobKingoAI Analytics", show_header=True, header_style="bold cyan")
+        tbl.add_column("Metric", style="bold")
+        tbl.add_column("Value", justify="right")
+        tbl.add_row("Total Cached Jobs", str(data["total_jobs"]))
+        tbl.add_row("High Match Jobs (70%+)", str(data["high_match"]))
+        tbl.add_row("Total Applications", str(data["total_apps"]))
+        tbl.add_row("Sent / Active", str(data["sent_total"]))
+        tbl.add_row("Interviews", str(data["interviews"]))
+        tbl.add_row("Offers", str(data["offers"]))
+        tbl.add_row("Response Rate", f"{data['response_rate_pct']}%")
+        tbl.add_row("Interview Rate", f"{data['interview_rate_pct']}%")
+        tbl.add_row("Avg Applied Match Score", f"{data['avg_applied_match_score']}%")
+        tbl.add_row("DB Schema Version", f"v{data['schema_version']}")
+        console.print(tbl)
+        if data["top_matched_skills"]:
+            console.print(f"[bold]Top Matched Skills:[/] {', '.join(data['top_matched_skills'])}")
+
+    def cmd_interview(self, num_str: str = "") -> None:
+        job = self._get_job_by_num(num_str)
+        if not job:
+            return
+        with console.status(f"Preparing interview kit for {job.title} @ {job.company}..."):
+            prep = asyncio.run(generate_interview_prep(self.config.profile, job, self.llm))
+        self.db.save_interview_session(job.id, job.title, job.company, prep)
+        console.print(Panel(prep["pitch"], title="Tailored 30-Second Pitch", border_style="cyan"))
+        console.print("[bold cyan]Technical Questions:[/]")
+        for i, q in enumerate(prep["technical_questions"], start=1):
+            console.print(f"  {i}. {q}")
+        console.print("\n[bold cyan]Behavioral Questions (STAR):[/]")
+        for i, q in enumerate(prep["behavioral_questions"], start=1):
+            console.print(f"  {i}. {q}")
+        console.print(f"\n[bold cyan]System Design:[/] {prep['system_design_prompt']}")
+
+    def cmd_followup(self) -> None:
+        cands = self.db.list_followup_candidates(days_old=0)
+        if not cands:
+            console.print("[dim]No emailed applications found for follow-up.[/]")
+            return
+        tbl = Table(title="Follow-Up Candidates", show_header=True, header_style="bold cyan")
+        tbl.add_column("#", justify="right", width=4)
+        tbl.add_column("Company", width=20)
+        tbl.add_column("Role", width=28)
+        tbl.add_column("Email", width=24)
+        tbl.add_column("Status", width=10)
+        for idx, a in enumerate(cands, start=1):
+            tbl.add_row(str(idx), a.company[:20], a.job_title[:28], a.apply_email, a.status)
+        console.print(tbl)
+        pick = Prompt.ask("Follow up on which #? (or 'cancel')", default="1")
+        if not pick.isdigit() or not (1 <= int(pick) <= len(cands)):
+            return
+        app = cands[int(pick) - 1]
+        subj, body = asyncio.run(draft_followup_email(self.config.profile, app, self.llm))
+        console.print(f"[bold]To:[/] {app.apply_email}\n[bold]Subject:[/] {subj}")
+        console.print(Panel(body, title="Follow-Up Draft", border_style="cyan"))
+        if Confirm.ask("Send this follow-up email?", default=True):
+            ok, msg = send_followup_email(self.config.smtp, app, subj, body, self.config.profile, self.db)
+            console.print(f"[green]{msg}[/]" if ok else f"[red]{msg}[/]")
+
+    def cmd_web(self) -> None:
+        from jobkingoai.web import run_web_server
+
+        console.print("[bold cyan]Launching JobKingoAI Web Dashboard at http://127.0.0.1:8765[/]")
+        console.print("[dim]Press Ctrl+C to return to CLI.[/]")
+        run_web_server(host="127.0.0.1", port=8765, open_browser=True)

@@ -25,6 +25,7 @@ class CandidateProfile:
     linkedin_url: str = ""
     portfolio_url: str = ""
     preferred_remote: bool = True
+    min_salary: int = 0
 
     def is_complete(self) -> bool:
         return bool(self.full_name.strip() and (self.skills or self.summary.strip()))
@@ -59,6 +60,7 @@ class JobListing:
     matched_skills: List[str] = field(default_factory=list)
     missing_skills: List[str] = field(default_factory=list)
     ai_notes: str = ""
+    normalized_key: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -80,6 +82,9 @@ class MatchResult:
     summary: str = ""
     tailored_pitch: str = ""
     used_llm: bool = False
+    skill_evidence: Dict[str, List[str]] = field(default_factory=dict)
+    experience_fit: str = ""
+    salary_fit: str = ""
 
 
 @dataclass

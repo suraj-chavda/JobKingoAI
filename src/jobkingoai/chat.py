@@ -69,9 +69,19 @@ def _rule_based_intent(text: str) -> Optional[ChatAction]:
             return ChatAction(action="profile")
         return ChatAction(action="resume", arg=nums.split(",")[0] if nums else "")
 
-    # Tracker
+    # Tracker / pipeline / analytics / interview / followup / web
     if any(p in low for p in ("tracker", "my applications", "applied jobs", "application status")):
         return ChatAction(action="tracker")
+    if "pipeline" in low:
+        return ChatAction(action="pipeline")
+    if "analytics" in low or "stats" in low or "conversion" in low:
+        return ChatAction(action="analytics")
+    if "interview" in low and nums:
+        return ChatAction(action="interview", arg=nums.split(",")[0])
+    if "follow up" in low or "followup" in low or "follow-up" in low:
+        return ChatAction(action="followup")
+    if any(p in low for p in ("open web", "web dashboard", "launch dashboard", "start web")):
+        return ChatAction(action="web")
 
     # Setup: keys / smtp / profile
     if any(p in low for p in ("api key", "llm key", "gemini key", "openai key", "setup key", "add key", "setup ai")):
