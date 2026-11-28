@@ -222,11 +222,18 @@ async def generate_cover_letter(
     llm_client: Optional[LLMClient] = None,
 ) -> str:
     """Generate a concise, human-sounding application email body."""
+    company = job.company.strip() or "your"
+    title = job.title.strip() or "the open"
     matched = ", ".join(job.matched_skills or profile.skills[:6]) or "software engineering"
+    exp_phrase = (
+        f"{profile.experience_years}+ years of hands-on experience"
+        if profile.experience_years > 0
+        else "hands-on experience"
+    )
     fallback = (
-        f"Hi {job.company} team,\n\n"
-        f"I am applying for the {job.title} role at {job.company}. "
-        f"I have {profile.experience_years}+ years of hands-on experience working with {matched}.\n\n"
+        f"Hi {company} team,\n\n"
+        f"I am applying for the {title} role at {company}. "
+        f"I have {exp_phrase} working with {matched}.\n\n"
         f"{profile.summary[:320] if profile.summary else ''}\n\n"
         f"My resume is attached. Happy to connect and walk through my work.\n\n"
         f"Best,\n{profile.full_name or 'Candidate'}\n{profile.email}\n{profile.phone}"

@@ -799,10 +799,12 @@ class JobKingoAIShell:
                 console.print(f"[bold red]Blocked:[/] Unresolved placeholders detected: {', '.join(placeholders[:5])}")
                 console.print("[yellow]Please edit the email before sending.[/]")
 
+            is_save_only = not bool(prep.to_email.strip())
+            primary_action = "save" if is_save_only else "send"
             choice = Prompt.ask(
                 "Action",
-                choices=["send", "edit", "cancel"],
-                default="edit" if (placeholders or not prep.report.passed) else "send",
+                choices=[primary_action, "edit", "cancel"],
+                default="save" if is_save_only else ("edit" if (placeholders or not prep.report.passed) else "send"),
             )
             if choice == "cancel":
                 console.print("[dim]Cancelled.[/]")
@@ -810,16 +812,17 @@ class JobKingoAIShell:
             if choice == "edit":
                 self._edit_prepared(prep)
                 continue
-            if placeholders:
-                console.print("[red]Cannot send an email containing placeholders. Please edit it first.[/]")
-                continue
-            has_critical = any(c.critical for c in prep.report.checks)
-            if has_critical:
-                console.print("[red]Blocked by strict validation rules (critical check failed). Please edit or fix missing details.[/]")
-                continue
-            if not prep.report.passed:
-                if not Confirm.ask("[yellow]Validation score below threshold.[/] Send anyway?", default=False):
+            if not is_save_only:
+                if placeholders:
+                    console.print("[red]Cannot send an email containing placeholders. Please edit it first.[/]")
                     continue
+                has_critical = any(c.critical for c in prep.report.checks)
+                if has_critical:
+                    console.print("[red]Blocked by strict validation rules (critical check failed). Please edit or fix missing details.[/]")
+                    continue
+                if not prep.report.passed:
+                    if not Confirm.ask("[yellow]Validation score below threshold.[/] Send anyway?", default=False):
+                        continue
             ok, _status, msg = self._send_prepared(prep)
             console.print(f"[green]{msg}[/]" if ok else f"[red]{msg}[/]")
             return
