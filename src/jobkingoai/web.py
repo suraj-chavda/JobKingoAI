@@ -22,11 +22,13 @@ from jobkingoai.interview import generate_interview_prep
 from jobkingoai.job_fetcher import fetch_jobs_for_profile, fetch_latest_jobs
 from jobkingoai.llm import LLMClient
 from jobkingoai.logging_config import get_logger
-from jobkingoai.matcher import apply_fast_match, compute_fast_match
-from jobkingoai.models import ApplicationRecord, JobListing
+from jobkingoai.matcher import apply_fast_match, compute_ai_match, compute_fast_match
+from jobkingoai.models import ApplicationRecord, CandidateProfile, JobListing
 from jobkingoai.resume_gen import (
+    export_markdown_to_pdf,
     generate_cover_letter,
     generate_tailored_resume_markdown,
+    sanitize_human_text,
     save_resume_bundle,
 )
 from jobkingoai.validator import find_placeholders, validate_application
@@ -462,10 +464,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div class="grid" id="metrics">
         <div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div>
       </div>
-      <div class="card">
-        <div class="skills-bar">
-          <span class="section-meta" style="text-transform:uppercase;letter-spacing:0.08em;">Top Matched Skills</span>
-          <span id="top-skills" class="section-meta">Syncing...</span>
+      <div class="two-col" style="margin-bottom:14px;">
+        <div class="card">
+          <div class="skills-bar">
+            <span class="section-meta" style="text-transform:uppercase;letter-spacing:0.08em;">Top Matched Skills</span>
+            <span id="top-skills" class="section-meta">Syncing...</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+            <span class="section-meta" style="text-transform:uppercase;letter-spacing:0.08em;">Profile Readiness Score</span>
+            <span class="pill" id="prof-score-pill">--%</span>
+          </div>
+          <div class="section-meta" id="prof-score-detail">Checking profile completeness...</div>
         </div>
       </div>
       <div class="section-head">
@@ -477,9 +488,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     <section id="tab-jobs" class="hidden">
       <div class="row">
-        <input id="search-q" type="text" placeholder="Search live roles (e.g. python, fastapi, fullstack)..." onkeydown="if(event.key==='Enter')searchJobs()" />
+        <input id="search-q" type="text" placeholder="Search live roles (e.g. python, fastapi, react)..." onkeydown="if(event.key==='Enter')searchJobs()" />
         <button id="search-btn" class="btn" onclick="searchJobs()">Search Live</button>
         <button id="forme-btn" class="btn btn-ghost" onclick="searchForMe()">Find For Me</button>
+      </div>
+      <div class="row" style="margin-bottom:16px;">
+        <select id="filter-remote" onchange="renderJobs()" style="width:auto;min-width:140px;">
+          <option value="all">All Work Modes</option>
+          <option value="remote">Remote Only</option>
+          <option value="onsite">Onsite / Hybrid</option>
+        </select>
+        <select id="filter-location" onchange="renderJobs()" style="width:auto;min-width:160px;">
+          <option value="">All Locations</option>
+        </select>
+        <select id="filter-score" onchange="renderJobs()" style="width:auto;min-width:140px;">
+          <option value="0">All Scores (0%+)</option>
+          <option value="50">50%+ Match</option>
+          <option value="70">70%+ Match</option>
+        </select>
+        <input id="filter-text" type="text" placeholder="Filter by title, company, or skill..." oninput="renderJobs()" style="min-width:180px;" />
+        <span class="section-meta" id="jobs-count-meta"></span>
       </div>
       <div id="search-thinking" class="thinking hidden" style="margin-bottom:12px;">
         <div class="dots"><span></span><span></span><span></span></div>
@@ -576,19 +604,61 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       </div>
 
       <div class="card" style="margin-top:14px;">
-        <div class="section-title" style="margin-bottom:14px;">Candidate Profile</div>
+        <div class="row" style="justify-content:space-between;margin-bottom:14px;">
+          <div class="section-title">Candidate Profile</div>
+          <button class="btn btn-ghost btn-sm" onclick="aiImproveProfile()">AI Polish Summary</button>
+        </div>
         <div class="two-col">
           <div class="field"><label>Full Name</label><input id="set-prof-name" type="text" /></div>
           <div class="field"><label>Email</label><input id="set-prof-email" type="text" /></div>
+          <div class="field"><label>Location</label><input id="set-prof-loc" type="text" /></div>
           <div class="field"><label>Headline / Target Role</label><input id="set-prof-head" type="text" /></div>
           <div class="field"><label>Years of Experience</label><input id="set-prof-yrs" type="number" /></div>
+          <div class="field"><label>Min Target Salary (Annual USD)</label><input id="set-prof-sal" type="number" /></div>
         </div>
+        <div class="field"><label><input id="set-prof-remote" type="checkbox" style="width:auto;margin-right:8px;" />Prefer Remote Roles when auto-scraping</label></div>
         <div class="field"><label>Skills (comma-separated)</label><input id="set-prof-skills" type="text" /></div>
         <div class="field"><label>Summary</label><textarea id="set-prof-sum" rows="3"></textarea></div>
         <button class="btn" onclick="saveProfile()">Save Profile</button>
       </div>
     </section>
   </main>
+
+  <div id="job-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <span class="section-title" id="jmodal-title">Job Details</span>
+        <button class="btn btn-ghost btn-sm" onclick="closeJobModal()">Close</button>
+      </div>
+      <div id="jmodal-meta" class="section-meta" style="margin-bottom:10px;"></div>
+      <div id="jmodal-evidence" style="margin-bottom:12px;"></div>
+      <div id="jmodal-ai-box" class="card hidden" style="margin-bottom:12px;"></div>
+      <div id="jmodal-desc" style="white-space:pre-wrap;font-size:13px;color:var(--text-secondary);max-height:280px;overflow-y:auto;border:1px solid var(--border);padding:12px;border-radius:9px;margin-bottom:14px;"></div>
+      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+        <button id="jmodal-ai-btn" class="btn btn-ghost" onclick="runJobAIMatch()">Run AI Deep Match</button>
+        <a id="jmodal-url" class="btn btn-ghost" href="#" target="_blank">Open Job URL</a>
+        <button id="jmodal-apply-btn" class="btn" onclick="openApplyFromJobModal()">Prepare & Review Email</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="resume-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+        <span class="section-title" id="rmodal-title">Edit / Improve Resume</span>
+        <button class="btn btn-ghost btn-sm" onclick="closeResumeModal()">Close</button>
+      </div>
+      <div class="row">
+        <input id="rmodal-instr" type="text" placeholder="AI instruction (e.g. 'Make bullets more concise and highlight FastAPI + AWS')..." />
+        <button id="rmodal-ai-btn" class="btn btn-ghost" onclick="aiImproveResume()">AI Improve</button>
+      </div>
+      <div class="field"><label>Resume Markdown (saves & re-renders PDF)</label><textarea id="rmodal-md" rows="14" style="font-family:var(--mono);font-size:12px;"></textarea></div>
+      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+        <button class="btn btn-ghost" onclick="closeResumeModal()">Cancel</button>
+        <button id="rmodal-save-btn" class="btn" onclick="saveResumeEdit()">Save & Rebuild PDF</button>
+      </div>
+    </div>
+  </div>
 
   <div id="apply-modal" class="modal-backdrop hidden">
     <div class="modal">
@@ -601,6 +671,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div class="field"><label>Subject</label><input id="modal-subj" type="text" /></div>
       <div class="field"><label>Email Body (zero placeholders enforced)</label><textarea id="modal-body" rows="8"></textarea></div>
       <div id="modal-pdf" class="section-meta" style="margin-bottom:12px;"></div>
+      <div class="row" style="margin-bottom:12px;">
+        <input id="modal-ai-instr" type="text" placeholder="Optional AI rewrite instruction (e.g. 'shorter & highlight backend')..." />
+        <button id="modal-ai-btn" class="btn btn-ghost btn-sm" onclick="aiRewriteModalEmail()">AI Rewrite</button>
+      </div>
       <div class="row" style="margin-bottom:0;justify-content:flex-end;">
         <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
         <button id="modal-send-btn" class="btn" onclick="confirmSendModal()">Confirm & Send</button>
@@ -609,6 +683,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   </div>
 
   <script>
+    let allJobs = [];
+    let currentJobIdx = null;
+    let currentResumeFile = '';
     let currentPrepJobIdx = null;
     let currentPrepPdf = '';
 
@@ -638,6 +715,43 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       return data;
     }
 
+    function renderJobs() {
+      const remoteMode = document.getElementById('filter-remote').value;
+      const locVal = document.getElementById('filter-location').value.toLowerCase();
+      const minScore = parseInt(document.getElementById('filter-score').value || '0', 10);
+      const q = document.getElementById('filter-text').value.trim().toLowerCase();
+
+      const filtered = allJobs.map((j, i) => ({j, origIdx: i + 1})).filter(({j}) => {
+        if (remoteMode === 'remote' && !j.remote) return false;
+        if (remoteMode === 'onsite' && j.remote) return false;
+        if (locVal && !(j.location || '').toLowerCase().includes(locVal)) return false;
+        if ((j.match_score || 0) < minScore) return false;
+        if (q) {
+          const hay = (j.title + ' ' + j.company + ' ' + (j.matched_skills||[]).join(' ') + ' ' + (j.tags||[]).join(' ')).toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById('jobs-count-meta').textContent = filtered.length + ' of ' + allJobs.length + ' jobs';
+      document.getElementById('jobs-list').innerHTML = filtered.slice(0, 60).map(({j, origIdx}, i) => `
+        <div class="card" style="margin-bottom:10px;animation-delay:${Math.min(i, 8) * 20}ms">
+          <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+            <span style="font-weight:500;font-size:14px;">#${origIdx} ${esc(j.title)} · ${esc(j.company)}</span>
+            <span class="pill">${j.match_score}% match · ${j.remote ? 'Remote' : 'Onsite'}</span>
+          </div>
+          <div class="section-meta">${esc(j.location)} · ${esc(j.apply_email || 'Web URL')} · Exp: ${esc(j.experience_fit || 'N/A')} · Salary: ${esc(j.salary_fit || 'N/A')}</div>
+          <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
+            ${(j.matched_skills||[]).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No direct skill tags</span>'}
+          </div>
+          <div class="row" style="margin-top:12px;margin-bottom:0;">
+            <button class="btn btn-ghost btn-sm" onclick="openJobModal(${origIdx})">View Details & AI Match</button>
+            <button class="btn btn-sm" onclick="openApplyModal(${origIdx})">Prepare & Review Email</button>
+            <button class="btn btn-ghost btn-sm" onclick="generateJobResume(${origIdx}, this)">Tailor Resume PDF</button>
+          </div>
+        </div>`).join('') || '<div class="empty-state">No jobs match the current filters. Try lowering Min Score or changing Remote/Location.</div>';
+    }
+
     async function loadAll() {
       try {
         const [analytics, apps, jobs, hist, fups, resumes, settings] = await Promise.all([
@@ -650,8 +764,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           api('/api/settings'),
         ]);
 
+        allJobs = jobs;
         document.getElementById('hdr-status').textContent =
           (settings.llm.ready ? settings.llm.provider : 'AI not set') + ' · ' + (settings.smtp.dry_run ? 'Dry-Run' : 'Live SMTP');
+
+        document.getElementById('prof-score-pill').textContent = (settings.profile_score || 0) + '%';
+        document.getElementById('prof-score-detail').textContent = settings.profile_missing && settings.profile_missing.length
+          ? 'Missing: ' + settings.profile_missing.join(', ')
+          : 'All core resume & application fields complete.';
 
         document.getElementById('metrics').innerHTML = [
           ['Cached Jobs', analytics.total_jobs],
@@ -682,24 +802,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               </div>`).join('') : '<div style="font-size:12px;color:var(--text-muted);padding:8px 0;">Empty</div>') + `</div>`;
         }).join('');
 
-        document.getElementById('jobs-list').innerHTML = jobs.slice(0, 30).map((j, i) => `
-          <div class="card" style="margin-bottom:10px;animation-delay:${Math.min(i, 8) * 25}ms">
-            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-              <span style="font-weight:500;font-size:14px;">#${i+1} ${esc(j.title)} · ${esc(j.company)}</span>
-              <span class="pill">${j.match_score}% match</span>
-            </div>
-            <div class="section-meta">${esc(j.location)} · ${esc(j.apply_email || 'Web URL')} · Exp: ${esc(j.experience_fit || 'N/A')} · Salary: ${esc(j.salary_fit || 'N/A')}</div>
-            <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
-              ${(j.matched_skills||[]).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No direct skill tags</span>'}
-            </div>
-            <div class="row" style="margin-top:12px;margin-bottom:0;">
-              <button class="btn btn-sm" onclick="openApplyModal(${i+1})">Prepare & Review Email</button>
-              <button class="btn btn-ghost btn-sm" onclick="generateJobResume(${i+1}, this)">Tailor Resume PDF</button>
-            </div>
-          </div>`).join('') || '<div class="empty-state">No cached jobs yet. Click Search Live or Find For Me above.</div>';
+        const locs = Array.from(new Set(jobs.map(j => (j.location || '').trim()).filter(Boolean))).sort();
+        const locSel = document.getElementById('filter-location');
+        const prevLoc = locSel.value;
+        locSel.innerHTML = '<option value="">All Locations</option>' + locs.map(l => `<option value="${esc(l)}">${esc(l)}</option>`).join('');
+        if (locs.includes(prevLoc)) locSel.value = prevLoc;
+        renderJobs();
 
         document.getElementById('prep-job-select').innerHTML = jobs.length
-          ? jobs.slice(0, 25).map((j, i) => `<option value="${i+1}">#${i+1} ${esc(j.title)} · ${esc(j.company)}</option>`).join('')
+          ? jobs.slice(0, 40).map((j, i) => `<option value="${i+1}">#${i+1} ${esc(j.title)} · ${esc(j.company)} (${j.match_score}%)</option>`).join('')
           : '<option value="1">No jobs loaded yet</option>';
 
         const box = document.getElementById('chat-box');
@@ -713,9 +824,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="card" style="margin-bottom:10px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
               <div>
                 <div class="app-title">${esc(r.name)}</div>
-                <div class="app-sub">${r.size_kb} KB · ${esc(r.updated_at)}</div>
+                <div class="app-sub">${r.size_kb} KB</div>
               </div>
-              <a class="btn btn-ghost btn-sm" href="/api/resumes/download?file=${encodeURIComponent(r.name)}" target="_blank">Open / Download PDF</a>
+              <div class="row" style="margin-bottom:0;">
+                <button class="btn btn-ghost btn-sm" onclick="openResumeModal('${esc(r.name)}')">Edit / AI Improve</button>
+                <a class="btn btn-sm" href="/api/resumes/download?file=${encodeURIComponent(r.name)}" target="_blank">Open / Download PDF</a>
+              </div>
             </div>`).join('')
           : '<div class="empty-state">No generated PDF resumes yet. Click Generate General Resume PDF above.</div>';
 
@@ -738,13 +852,135 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('set-smtp-dry').checked = Boolean(settings.smtp.dry_run);
         document.getElementById('set-prof-name').value = settings.profile.full_name || '';
         document.getElementById('set-prof-email').value = settings.profile.email || '';
+        document.getElementById('set-prof-loc').value = settings.profile.location || 'Remote';
         document.getElementById('set-prof-head').value = settings.profile.headline || '';
         document.getElementById('set-prof-yrs').value = settings.profile.experience_years || 0;
+        document.getElementById('set-prof-sal').value = settings.profile.min_salary || 0;
+        document.getElementById('set-prof-remote').checked = Boolean(settings.profile.preferred_remote);
         document.getElementById('set-prof-skills').value = (settings.profile.skills || []).join(', ');
         document.getElementById('set-prof-sum').value = settings.profile.summary || '';
       } catch (err) {
         showBanner('Sync error: ' + err.message);
       }
+    }
+
+    function openJobModal(jobIdx) {
+      const j = allJobs[jobIdx - 1];
+      if (!j) return;
+      currentJobIdx = jobIdx;
+      document.getElementById('jmodal-title').textContent = '#' + jobIdx + ' ' + j.title + ' · ' + j.company;
+      document.getElementById('jmodal-meta').textContent =
+        j.match_score + '% match · ' + (j.remote ? 'Remote' : 'Onsite') + ' · ' + j.location + ' · ' + (j.apply_email || 'Web Apply') + ' · ' + (j.salary_fit || '');
+      const ev = j.skill_evidence || {};
+      const evKeys = Object.keys(ev);
+      document.getElementById('jmodal-evidence').innerHTML = evKeys.length
+        ? '<div class="section-meta" style="margin-bottom:4px;">Skill Evidence from Your Profile:</div>' +
+          evKeys.slice(0, 5).map(k => `<div class="app-sub"><strong style="color:var(--text);font-weight:500;">${esc(k)}:</strong> ${esc((ev[k]||[])[0] || '')}</div>`).join('')
+        : '';
+      const aiBox = document.getElementById('jmodal-ai-box');
+      if (j.ai_notes) {
+        aiBox.textContent = j.ai_notes;
+        aiBox.classList.remove('hidden');
+      } else {
+        aiBox.classList.add('hidden');
+      }
+      document.getElementById('jmodal-desc').textContent = j.description || 'No description provided.';
+      const urlBtn = document.getElementById('jmodal-url');
+      if (j.url) { urlBtn.href = j.url; urlBtn.classList.remove('hidden'); }
+      else { urlBtn.classList.add('hidden'); }
+      document.getElementById('job-modal').classList.remove('hidden');
+    }
+
+    function closeJobModal() { document.getElementById('job-modal').classList.add('hidden'); }
+    function openApplyFromJobModal() { const idx = currentJobIdx; closeJobModal(); if (idx) openApplyModal(idx); }
+
+    async function runJobAIMatch() {
+      if (!currentJobIdx) return;
+      const btn = document.getElementById('jmodal-ai-btn');
+      btn.disabled = true; btn.textContent = 'Analyzing...';
+      try {
+        const res = await api('/api/jobs/ai-match', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_index: currentJobIdx})
+        });
+        const aiBox = document.getElementById('jmodal-ai-box');
+        aiBox.textContent = 'AI Score: ' + res.score + '% — ' + res.summary + (res.tailored_pitch ? '\nPitch: ' + res.tailored_pitch : '');
+        aiBox.classList.remove('hidden');
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; btn.textContent = 'Run AI Deep Match'; }
+    }
+
+    async function openResumeModal(fname) {
+      try {
+        const res = await api('/api/resumes/content?file=' + encodeURIComponent(fname));
+        currentResumeFile = fname;
+        document.getElementById('rmodal-title').textContent = 'Edit / Improve: ' + fname;
+        document.getElementById('rmodal-md').value = res.markdown || '';
+        document.getElementById('resume-modal').classList.remove('hidden');
+      } catch (err) { showBanner(err.message); }
+    }
+
+    function closeResumeModal() { document.getElementById('resume-modal').classList.add('hidden'); }
+
+    async function aiImproveResume() {
+      const btn = document.getElementById('rmodal-ai-btn');
+      const instr = document.getElementById('rmodal-instr').value.trim() || 'Tighten bullets and make achievements more concrete';
+      btn.disabled = true; btn.textContent = 'Improving...';
+      try {
+        const res = await api('/api/resumes/improve', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({markdown: document.getElementById('rmodal-md').value, instruction: instr})
+        });
+        document.getElementById('rmodal-md').value = res.markdown;
+        showBanner('AI improved resume draft. Click Save & Rebuild PDF to apply.');
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; btn.textContent = 'AI Improve'; }
+    }
+
+    async function saveResumeEdit() {
+      const btn = document.getElementById('rmodal-save-btn');
+      btn.disabled = true;
+      try {
+        const res = await api('/api/resumes/save', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({file: currentResumeFile, markdown: document.getElementById('rmodal-md').value})
+        });
+        closeResumeModal();
+        showBanner('Updated PDF: ' + res.file);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function aiRewriteModalEmail() {
+      const btn = document.getElementById('modal-ai-btn');
+      btn.disabled = true;
+      try {
+        const res = await api('/api/apply/rewrite', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            job_index: currentPrepJobIdx,
+            body: document.getElementById('modal-body').value,
+            instruction: document.getElementById('modal-ai-instr').value || 'Make it concise and high-signal',
+          })
+        });
+        document.getElementById('modal-body').value = res.body;
+        showBanner('AI rewrote email draft.');
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function aiImproveProfile() {
+      try {
+        showBanner('Polishing profile summary with AI...');
+        const res = await api('/api/settings/profile/improve', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({summary: document.getElementById('set-prof-sum').value})
+        });
+        document.getElementById('set-prof-sum').value = res.summary;
+        showBanner('Summary updated! Click Save Profile to persist.');
+      } catch (err) { showBanner(err.message); }
     }
 
     async function updateStage(id, status) {
@@ -975,8 +1211,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           body: JSON.stringify({
             full_name: document.getElementById('set-prof-name').value,
             email: document.getElementById('set-prof-email').value,
+            location: document.getElementById('set-prof-loc').value,
             headline: document.getElementById('set-prof-head').value,
             experience_years: parseInt(document.getElementById('set-prof-yrs').value || '0', 10),
+            min_salary: parseInt(document.getElementById('set-prof-sal').value || '0', 10),
+            preferred_remote: document.getElementById('set-prof-remote').checked,
             skills: document.getElementById('set-prof-skills').value.split(',').map(s => s.trim()).filter(Boolean),
             summary: document.getElementById('set-prof-sum').value,
           })
@@ -1174,8 +1413,40 @@ def dispatch_web_request(
                 if not safe_name or not target.exists() or target.suffix.lower() != ".pdf":
                     return 404, "application/json; charset=utf-8", {"error": "PDF not found"}
                 return 200, "application/pdf", target.read_bytes()
+            if clean_path == "/api/resumes/content":
+                qs = parse_qs(parsed.query)
+                fname = unquote((qs.get("file") or [""])[0])
+                safe_name = Path(fname).name
+                pdf_target = get_resumes_dir() / safe_name
+                md_target = pdf_target.with_suffix(".md")
+                if md_target.exists():
+                    return 200, "application/json; charset=utf-8", {"markdown": md_target.read_text(encoding="utf-8")}
+                return 404, "application/json; charset=utf-8", {"error": "Resume markdown not found"}
             if clean_path == "/api/settings":
                 prov = ctx.config.llm.provider
+                p = ctx.config.profile
+                missing: List[str] = []
+                pts = 0
+                if p.full_name.strip():
+                    pts += 20
+                else:
+                    missing.append("full_name")
+                if p.email.strip():
+                    pts += 20
+                else:
+                    missing.append("email")
+                if len(p.skills) >= 3:
+                    pts += 20
+                else:
+                    missing.append("skills (3+)")
+                if p.summary.strip():
+                    pts += 20
+                else:
+                    missing.append("summary")
+                if p.experience_text.strip() or p.phone.strip() or p.github_url.strip() or p.linkedin_url.strip():
+                    pts += 20
+                else:
+                    missing.append("experience or links")
                 return 200, "application/json; charset=utf-8", {
                     "llm": {
                         "provider": prov,
@@ -1189,7 +1460,9 @@ def dispatch_web_request(
                         "username": ctx.config.smtp.username,
                         "dry_run": ctx.config.smtp.dry_run,
                     },
-                    "profile": ctx.config.profile.to_dict(),
+                    "profile": p.to_dict(),
+                    "profile_score": pts,
+                    "profile_missing": missing,
                 }
             return 404, "application/json; charset=utf-8", {"error": "Not found"}
 
@@ -1247,6 +1520,70 @@ def dispatch_web_request(
                     role=job.title if job else "resume",
                 )
                 return 200, "application/json; charset=utf-8", {"ok": True, "file": pdf_path.name, "path": str(pdf_path)}
+
+            if clean_path == "/api/resumes/save":
+                fname = Path(str(data.get("file", ""))).name
+                md_text = sanitize_human_text(str(data.get("markdown", "")).strip())
+                if not fname or not md_text:
+                    return 400, "application/json; charset=utf-8", {"error": "file and markdown required"}
+                pdf_target = get_resumes_dir() / fname
+                pdf_target.with_suffix(".md").write_text(md_text, encoding="utf-8")
+                export_markdown_to_pdf(md_text, pdf_target)
+                return 200, "application/json; charset=utf-8", {"ok": True, "file": fname}
+
+            if clean_path == "/api/resumes/improve":
+                md_text = str(data.get("markdown", "")).strip()
+                instr = str(data.get("instruction", "Make bullets concise and concrete")).strip()
+                if not ctx.llm.is_ready():
+                    return 400, "application/json; charset=utf-8", {
+                        "error": "AI provider not configured. Add an API key or select Ollama in Settings first."
+                    }
+                prompt = (
+                    f"Improve this Markdown resume per the instruction.\nInstruction: {instr}\n"
+                    f"Rules: Keep exact Markdown structure (# Name, *Headline*, ## SECTION, ### Entry | Dates). "
+                    f"Never invent fake companies/degrees. No em dashes.\n\n{md_text}"
+                )
+                improved = _run_coro(ctx.llm.complete(prompt, system_prompt="Senior resume editor. Output Markdown only."))
+                return 200, "application/json; charset=utf-8", {"markdown": sanitize_human_text(improved)}
+
+            if clean_path == "/api/jobs/ai-match":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "Job not found"}
+                job = jobs[idx]
+                res = _run_coro(compute_ai_match(ctx.config.profile, job, ctx.llm))
+                job.match_score = res.score
+                job.matched_skills = res.matched_skills
+                job.missing_skills = res.missing_skills
+                job.ai_notes = f"{res.summary} {res.tailored_pitch}".strip()
+                ctx.db.upsert_jobs([job])
+                return 200, "application/json; charset=utf-8", {
+                    "score": res.score,
+                    "summary": res.summary,
+                    "tailored_pitch": res.tailored_pitch,
+                    "used_llm": res.used_llm,
+                }
+
+            if clean_path == "/api/apply/rewrite":
+                idx = max(1, int(data.get("job_index", 1))) - 1
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if idx >= len(jobs):
+                    return 404, "application/json; charset=utf-8", {"error": "Job not found"}
+                if not ctx.llm.is_ready():
+                    return 400, "application/json; charset=utf-8", {
+                        "error": "AI provider not configured. Configure it in Settings to use AI Rewrite."
+                    }
+                job = jobs[idx]
+                cur_body = str(data.get("body", ""))
+                instr = str(data.get("instruction", "Make it concise and high-signal"))
+                prompt = (
+                    f"Rewrite this application email for {job.title} at {job.company}.\n"
+                    f"Candidate: {ctx.config.profile.full_name} ({ctx.config.profile.email})\n"
+                    f"Instruction: {instr}\nRules: Never use placeholders or em dashes.\n\n{cur_body}"
+                )
+                rewritten = _run_coro(ctx.llm.complete(prompt))
+                return 200, "application/json; charset=utf-8", {"body": sanitize_human_text(rewritten)}
 
             if clean_path == "/api/apply/prepare":
                 idx = max(1, int(data.get("job_index", 1))) - 1
@@ -1395,13 +1732,35 @@ def dispatch_web_request(
                 p = ctx.config.profile
                 p.full_name = str(data.get("full_name", p.full_name)).strip()
                 p.email = str(data.get("email", p.email)).strip()
+                p.location = str(data.get("location", p.location)).strip() or "Remote"
                 p.headline = str(data.get("headline", p.headline)).strip()
                 p.experience_years = max(0, int(data.get("experience_years", p.experience_years)))
+                p.min_salary = max(0, int(data.get("min_salary", p.min_salary)))
+                if "preferred_remote" in data:
+                    p.preferred_remote = bool(data["preferred_remote"])
                 if isinstance(data.get("skills"), list):
                     p.skills = [str(s).strip() for s in data["skills"] if str(s).strip()]
                 p.summary = str(data.get("summary", p.summary)).strip()
                 ctx.config.save()
-                return 200, "application/json; charset=utf-8", {"ok": True, "message": "Saved candidate profile."}
+                jobs = ctx.db.list_jobs()
+                if jobs:
+                    ctx.db.upsert_jobs(apply_fast_match(p, jobs))
+                return 200, "application/json; charset=utf-8", {"ok": True, "message": "Saved candidate profile and re-scored jobs."}
+
+            if clean_path == "/api/settings/profile/improve":
+                if not ctx.llm.is_ready():
+                    return 400, "application/json; charset=utf-8", {
+                        "error": "AI provider not configured. Add an API key or select Ollama in Settings first."
+                    }
+                p = ctx.config.profile
+                cur_sum = str(data.get("summary", p.summary))
+                prompt = (
+                    f"Write a crisp 2-3 sentence plain-English resume summary for {p.full_name or 'the candidate'}, "
+                    f"{p.headline or 'Software Engineer'} with {p.experience_years} years in {', '.join(p.skills[:10])}. "
+                    f"No em dashes, no buzzwords.\nCurrent draft: {cur_sum}"
+                )
+                improved = _run_coro(ctx.llm.complete(prompt))
+                return 200, "application/json; charset=utf-8", {"summary": sanitize_human_text(improved)}
 
             return 404, "application/json; charset=utf-8", {"error": "Not found"}
 

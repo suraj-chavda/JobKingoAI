@@ -224,4 +224,14 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
 
     status, _ct, res_list = dispatch_web_request(ctx, "GET", "/api/resumes")
     assert status == 200 and len(res_list) >= 1
+    fname = res_list[0]["name"]
+
+    status, _ct, r_content = dispatch_web_request(ctx, "GET", f"/api/resumes/content?file={fname}")
+    assert status == 200 and "Suraj Chavda" in r_content["markdown"]
+
+    status, _ct, ai_match = dispatch_web_request(ctx, "POST", "/api/jobs/ai-match", {"job_index": 1})
+    assert status == 200 and ai_match["score"] >= 0
+
+    status, _ct, settings_res = dispatch_web_request(ctx, "GET", "/api/settings")
+    assert status == 200 and settings_res["profile_score"] > 0
     db.close()
