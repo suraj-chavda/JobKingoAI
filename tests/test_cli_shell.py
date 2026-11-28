@@ -13,6 +13,8 @@ from jobkingoai.models import JobListing
 def test_cli_shell_commands(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("JOBKINGOAI_HOME", str(tmp_path))
     cfg = AppConfig()
+    cfg.llm.provider = "openai"
+    cfg.llm.api_keys["openai"] = "test-key"
     cfg.profile.full_name = "Suraj Chavda"
     cfg.profile.skills = ["Python", "FastAPI", "Next.js"]
     db = JobDatabase(tmp_path / "cli_test.db")

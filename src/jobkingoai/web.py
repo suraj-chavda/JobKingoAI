@@ -659,6 +659,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- AI Mandatory Setup Gate Modal -->
+  <div id="ai-gate-modal" class="modal-backdrop hidden">
+    <div class="modal" style="max-width:480px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <span class="section-title" style="color:var(--accent);">AI Configuration Required</span>
+        <span class="pill pill-accent">Mandatory</span>
+      </div>
+      <div class="section-meta" style="margin-bottom:14px;">JobKingoAI requires an active AI provider to match jobs, tailor resumes, and power chat. Choose a provider (or select Ollama for free local AI).</div>
+      <div class="field"><label>Provider</label>
+        <select id="gate-prov">
+          <option value="openai">openai</option>
+          <option value="gemini">gemini</option>
+          <option value="anthropic">anthropic</option>
+          <option value="groq">groq</option>
+          <option value="openrouter">openrouter</option>
+          <option value="ollama">ollama (local free)</option>
+          <option value="custom">custom</option>
+        </select>
+      </div>
+      <div class="field"><label>Model (optional)</label><input id="gate-model" type="text" placeholder="Leave blank for provider default" /></div>
+      <div class="field"><label>API Key (not needed for Ollama)</label><input id="gate-key" type="password" placeholder="Paste API key..." /></div>
+      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+        <button id="gate-save-btn" class="btn" onclick="saveGateAI()">Save & Unlock Platform</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Bulk Apply Modal -->
   <div id="bulk-modal" class="modal-backdrop hidden">
     <div class="modal">
@@ -1054,8 +1081,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         ]);
 
         allJobs = jobs;
+        const gate = document.getElementById('ai-gate-modal');
+        if (settings.llm && !settings.llm.ready) {
+          document.getElementById('gate-prov').value = settings.llm.provider || 'openai';
+          gate.classList.remove('hidden');
+        } else if (gate) {
+          gate.classList.add('hidden');
+        }
         document.getElementById('hdr-status').textContent =
-          (settings.llm.ready ? settings.llm.provider : 'AI not set') + ' · ' + (settings.smtp.dry_run ? 'Dry-Run' : 'Live SMTP');
+          (settings.llm.ready ? settings.llm.provider : 'AI Required') + ' · ' + (settings.smtp.dry_run ? 'Dry-Run' : 'Live SMTP');
 
         document.getElementById('nav-b-jobs').textContent = jobs.length;
         document.getElementById('nav-b-chat').textContent = hist.length;
@@ -1265,6 +1299,24 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       catch (err) { showBanner(err.message); }
       finally { if (btn) btn.disabled = false; }
     }
+    async function saveGateAI() {
+      const btn = document.getElementById('gate-save-btn'); btn.disabled = true;
+      try {
+        const res = await api('/api/settings/llm', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            provider: document.getElementById('gate-prov').value,
+            model: document.getElementById('gate-model').value,
+            api_key: document.getElementById('gate-key').value,
+          })
+        });
+        document.getElementById('gate-key').value = '';
+        showBanner(res.message);
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
+    }
+
     async function saveLLM() {
       try { const res = await api('/api/settings/llm', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ provider: document.getElementById('set-llm-prov').value, model: document.getElementById('set-llm-model').value, api_key: document.getElementById('set-llm-key').value }) }); document.getElementById('set-llm-key').value = ''; showBanner(res.message); await loadAll(); }
       catch (err) { showBanner(err.message); }
@@ -1544,6 +1596,17 @@ def dispatch_web_request(
 
         if method == "POST":
             data = body or {}
+            ai_exempt = {
+                "/api/settings/llm",
+                "/api/settings/llm/test",
+                "/api/settings/smtp",
+                "/api/settings/smtp/test",
+                "/api/settings/profile",
+            }
+            if clean_path not in ai_exempt and not ctx.llm.is_ready():
+                return 403, "application/json; charset=utf-8", {
+                    "error": "AI provider setup is mandatory. Configure your API key or select Ollama in Settings."
+                }
             if clean_path == "/api/applications/status":
                 app_id = int(data.get("id", 0))
                 status = str(data.get("status", "")).strip()

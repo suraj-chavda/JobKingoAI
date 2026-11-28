@@ -160,6 +160,8 @@ async def test_phase3_retry_handles_rate_limit() -> None:
 async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("JOBKINGOAI_HOME", str(tmp_path))
     cfg = AppConfig()
+    cfg.llm.provider = "openai"
+    cfg.llm.api_keys["openai"] = "test-key"
     cfg.profile = CandidateProfile(
         full_name="Suraj Chavda",
         email="suraj@devmail.io",
@@ -242,4 +244,9 @@ async def test_phase4_interview_followup_and_web_dashboard(tmp_path: Path, monke
         {"resume_text": "# Jane Doe\n*Backend Engineer*\njane@dev.io\n## SKILLS\nPython, FastAPI, Docker"},
     )
     assert status == 200 and af_res["ok"] is True
+
+    # Mandatory AI enforcement: unconfigured context is blocked (403)
+    unconfigured_ctx = WebAppContext(config=AppConfig(), db=db)
+    st_blocked, _ct, err_body = dispatch_web_request(unconfigured_ctx, "POST", "/api/chat", {"message": "hi"})
+    assert st_blocked == 403 and "mandatory" in err_body["error"].lower()
     db.close()

@@ -125,8 +125,14 @@ class JobKingoAIShell:
 
     def run(self) -> None:
         self.print_header()
+        if not self.llm.is_ready():
+            console.print(
+                "[bold yellow]AI setup is mandatory before using JobKingoAI.[/]\n"
+                "[dim]Configure OpenAI, Gemini, Anthropic, Groq, OpenRouter, or free local Ollama.[/]"
+            )
+            self.cmd_keys()
         if not self.config.profile.is_complete():
-            console.print("[dim]Tip: Run /profile to enter your skills, or /keys to add your LLM API key.[/]")
+            console.print("[dim]Tip: Run /profile to enter your skills and experience.[/]")
 
         while True:
             try:
@@ -167,6 +173,12 @@ class JobKingoAIShell:
             self.print_help()
         elif cmd == "keys":
             self.cmd_keys()
+        elif not self.llm.is_ready():
+            console.print(
+                "[bold red]AI is mandatory.[/] Please configure your AI provider first with [bold]/keys[/] "
+                "(supports OpenAI, Gemini, Anthropic, Groq, OpenRouter, or local Ollama)."
+            )
+            return True
         elif cmd == "smtp":
             self.cmd_smtp()
         elif cmd == "profile":
