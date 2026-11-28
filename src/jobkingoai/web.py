@@ -47,81 +47,109 @@ def _run_coro(coro: Any) -> Any:
         return pool.submit(asyncio.run, coro).result()
 
 DASHBOARD_HTML = """<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>JobKingoAI</title>
+  <title>JobKingoAI — Career Command Center</title>
   <style>
     :root {
-      --bg: #000000;
-      --surface: #09090b;
-      --surface-2: #111114;
-      --surface-3: #18181b;
-      --border: rgba(255, 255, 255, 0.10);
-      --border-strong: rgba(255, 255, 255, 0.24);
-      --text: #fafafa;
-      --text-secondary: #a1a1aa;
-      --text-muted: #71717a;
-      --inv-bg: #ffffff;
-      --inv-text: #000000;
+      --bg: #080a10;
+      --surface: #0f131d;
+      --surface-2: #161b28;
+      --surface-3: #1e2536;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f8fafc;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent: #f97316;
+      --accent-hover: #fb923c;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --royal: #6366f1;
+      --royal-soft: rgba(99, 102, 241, 0.14);
+      --good: #10b981;
+      --good-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
       --ease: cubic-bezier(0.16, 1, 0.3, 1);
       --mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
       --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      --shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+    }
+    [data-theme="light"] {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --surface-3: #e2e8f0;
+      --border: rgba(15, 23, 42, 0.10);
+      --border-strong: rgba(15, 23, 42, 0.22);
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #ea580c;
+      --accent-hover: #f97316;
+      --accent-soft: rgba(234, 88, 12, 0.10);
+      --royal: #4f46e5;
+      --royal-soft: rgba(79, 70, 229, 0.10);
+      --good: #059669;
+      --good-soft: rgba(5, 150, 105, 0.10);
+      --warn: #d97706;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
     }
     * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
     html, body {
-      margin: 0; padding: 0;
-      background: var(--bg); color: var(--text);
+      margin: 0; padding: 0; background: var(--bg); color: var(--text);
       font-family: var(--sans); font-weight: 400; font-size: 13.5px; line-height: 1.55;
-      letter-spacing: -0.005em;
+      transition: background 0.25s var(--ease), color 0.25s var(--ease);
     }
     .app-shell { display: flex; min-height: 100vh; }
 
+    /* Sidebar */
     .sidebar {
-      width: 244px; flex-shrink: 0;
-      background: var(--surface);
+      width: 248px; flex-shrink: 0; background: var(--surface);
       border-right: 1px solid var(--border);
       display: flex; flex-direction: column; justify-content: space-between;
-      position: sticky; top: 0; height: 100vh; padding: 18px 14px;
-      z-index: 40;
-      transition: transform 0.25s var(--ease);
+      position: sticky; top: 0; height: 100vh; padding: 18px 14px; z-index: 40;
+      transition: transform 0.25s var(--ease), background 0.25s var(--ease);
     }
     .brand {
       display: flex; align-items: center; justify-content: space-between;
       padding: 4px 8px 16px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
     }
-    .brand-left { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 500; letter-spacing: -0.02em; }
-    .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--inv-bg); box-shadow: 0 0 10px rgba(255,255,255,0.5); }
-    .nav-list { display: flex; flex-direction: column; gap: 3px; }
+    .brand-left { display: flex; align-items: center; gap: 10px; font-size: 15.5px; font-weight: 500; letter-spacing: -0.02em; }
+    .brand-mark {
+      width: 24px; height: 24px; border-radius: 7px;
+      background: linear-gradient(135deg, var(--royal), var(--accent));
+      display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 12px; font-weight: 500;
+    }
+    .nav-list { display: flex; flex-direction: column; gap: 4px; }
     .nav-btn {
-      display: flex; align-items: center; justify-content: space-between;
-      width: 100%; background: transparent; color: var(--text-secondary);
-      border: 1px solid transparent; border-radius: 9px;
-      padding: 9px 11px; cursor: pointer; font-family: var(--sans); font-size: 13px; font-weight: 400;
+      display: flex; align-items: center; justify-content: space-between; width: 100%;
+      background: transparent; color: var(--text-secondary); border: 1px solid transparent;
+      border-radius: 9px; padding: 9px 12px; cursor: pointer; font-family: var(--sans); font-size: 13px; font-weight: 400;
       transition: all 0.18s var(--ease); text-align: left;
     }
     .nav-btn:hover { color: var(--text); background: var(--surface-2); }
-    .nav-btn.active { background: var(--inv-bg); color: var(--inv-text); font-weight: 500; }
-    .nav-left { display: flex; align-items: center; gap: 9px; }
-    .nav-badge { font-family: var(--mono); font-size: 11px; opacity: 0.7; }
-    .sidebar-footer {
-      border-top: 1px solid var(--border); padding-top: 14px;
-      display: flex; flex-direction: column; gap: 10px;
+    .nav-btn.active {
+      background: var(--accent-soft); color: var(--accent);
+      border-color: rgba(249, 115, 22, 0.28); font-weight: 500;
     }
-    .mini-meter { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-    .meter-bar { height: 4px; background: var(--surface-3); border-radius: 999px; overflow: hidden; margin-top: 7px; }
-    .meter-fill { height: 100%; background: var(--inv-bg); width: 0%; transition: width 0.5s var(--ease); }
+    .nav-badge { font-family: var(--mono); font-size: 11px; opacity: 0.8; }
+    .sidebar-footer { border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .mini-meter { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .meter-bar { height: 5px; background: var(--surface-3); border-radius: 999px; overflow: hidden; margin-top: 7px; }
+    .meter-fill { height: 100%; background: linear-gradient(90deg, var(--royal), var(--accent)); width: 0%; transition: width 0.5s var(--ease); }
 
+    /* Workspace & Topbar */
     .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
     .topbar {
       position: sticky; top: 0; z-index: 25;
-      background: rgba(0, 0, 0, 0.82); backdrop-filter: blur(14px);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 24px;
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      background: color-mix(in srgb, var(--surface) 86%, transparent);
+      backdrop-filter: blur(14px); border-bottom: 1px solid var(--border);
+      padding: 11px 24px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
     }
-    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .topbar-left, .topbar-right { display: flex; align-items: center; gap: 10px; }
     .menu-toggle {
       display: none; background: var(--surface-2); color: var(--text);
       border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer;
@@ -129,16 +157,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .page-title { font-size: 15px; font-weight: 500; letter-spacing: -0.02em; }
     .status-pill {
       font-family: var(--mono); font-size: 11px; color: var(--text-secondary);
-      padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 10px; border: 1px solid var(--border); background: var(--surface-2); border-radius: 999px;
     }
-    main { max-width: 1220px; width: 100%; margin: 0 auto; padding: 22px 24px 64px; }
+    main { max-width: 1380px; width: 100%; margin: 0 auto; padding: 20px 24px 64px; }
 
-    .grid-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    /* Cards & Grids */
+    .grid-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 16px; }
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
-      transition: border-color 0.22s var(--ease), background 0.22s var(--ease);
-      animation: fadeUp 0.3s var(--ease) both;
+      box-shadow: var(--shadow); transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+      animation: fadeUp 0.28s var(--ease) both;
     }
     .card:hover { border-color: var(--border-strong); }
     .metric-val { font-size: 26px; font-weight: 400; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
@@ -146,111 +175,122 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     .section-head { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 12px; }
     .section-title { margin: 0; font-size: 11.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-secondary); }
     .section-meta { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
-    .skills-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-    .pill {
-      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px;
-      border-radius: 999px; font-family: var(--mono); font-size: 11px; font-weight: 400;
-      color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+    /* Guide Box */
+    .guide-box {
+      background: linear-gradient(135deg, var(--royal-soft), var(--accent-soft));
+      border: 1px solid var(--border-strong); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
     }
-    .sentiment-bar { height: 3px; width: 64px; background: var(--surface-3); border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 5px; }
-    .sentiment-fill { height: 100%; background: var(--inv-bg); }
 
+    /* Pills & Sentiment */
+    .pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px;
+      font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--text-secondary);
+      background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .pill-good { background: var(--good-soft); color: var(--good); border-color: rgba(16, 185, 129, 0.28); }
+    .pill-accent { background: var(--accent-soft); color: var(--accent); border-color: rgba(249, 115, 22, 0.28); }
+    .pill-royal { background: var(--royal-soft); color: var(--royal); border-color: rgba(99, 102, 241, 0.28); }
+    .sentiment-bar { height: 4px; width: 56px; background: var(--surface-3); border-radius: 999px; overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 4px; }
+    .sentiment-fill { height: 100%; background: linear-gradient(90deg, var(--royal), var(--accent)); }
+
+    /* Split-Pane Jobs Workspace */
+    .jobs-split { display: grid; grid-template-columns: 1.15fr 0.95fr; gap: 16px; align-items: start; }
+    .job-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      margin-bottom: 10px; cursor: pointer; transition: all 0.18s var(--ease);
+    }
+    .job-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
+    .job-card.selected { border-color: var(--accent); background: var(--surface-2); box-shadow: 0 0 0 1px var(--accent); }
+    .detail-pane {
+      position: sticky; top: 72px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; box-shadow: var(--shadow); max-height: calc(100vh - 96px); overflow-y: auto;
+    }
+    .pane-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+    .pane-tab {
+      background: transparent; color: var(--text-secondary); border: 1px solid transparent;
+      border-radius: 8px; padding: 6px 12px; font-size: 12.5px; cursor: pointer;
+    }
+    .pane-tab.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(249,115,22,0.3); font-weight: 500; }
+
+    /* Pipeline */
     .pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
     .stage-col { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; min-height: 170px; }
-    .stage-head {
-      display: flex; justify-content: space-between; align-items: center;
-      padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--border);
-      font-size: 12px; font-weight: 500; color: var(--text-secondary);
-    }
-    .app-item { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 9px; margin-bottom: 8px; }
+    .stage-head { display: flex; justify-content: space-between; align-items: center; padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+    .app-item { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 9px; margin-bottom: 8px; }
     .app-title { font-size: 13px; font-weight: 500; color: var(--text); }
     .app-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
 
+    /* Controls & Inputs */
     .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
     .field label { font-size: 12px; color: var(--text-secondary); }
     input, select, textarea {
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 8px; padding: 8px 11px; font-family: var(--sans); font-size: 13px;
-      font-weight: 400; outline: none; width: 100%; transition: border-color 0.2s var(--ease);
+      background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 11px; font-family: var(--sans); font-size: 13px; font-weight: 400; outline: none; width: 100%;
+      transition: border-color 0.2s var(--ease);
     }
-    input:focus, select:focus, textarea:focus { border-color: var(--text); }
+    input[type="checkbox"] { width: auto; accent-color: var(--accent); cursor: pointer; }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
     .row input[type="text"] { flex: 1; min-width: 180px; width: auto; }
     .btn {
-      background: var(--inv-bg); color: var(--inv-text); border: 1px solid var(--inv-bg);
+      background: var(--accent); color: #ffffff; border: 1px solid var(--accent);
       border-radius: 8px; padding: 8px 14px; font-family: var(--sans); font-size: 12.5px; font-weight: 500;
-      cursor: pointer; transition: opacity 0.18s var(--ease), transform 0.15s var(--ease);
-      white-space: nowrap; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      cursor: pointer; transition: all 0.18s var(--ease); white-space: nowrap; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     }
-    .btn:hover { opacity: 0.88; }
+    .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
-    .btn-ghost:hover { background: var(--surface-2); border-color: var(--border-strong); opacity: 1; }
+    .btn-royal { background: var(--royal); border-color: var(--royal); color: #fff; }
+    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost:hover { border-color: var(--border-strong); background: var(--surface-3); }
     .btn-sm { padding: 5px 10px; font-size: 12px; }
     .chip {
       background: var(--surface-2); color: var(--text-secondary); border: 1px solid var(--border);
-      border-radius: 999px; padding: 4px 11px; font-size: 11.5px; cursor: pointer;
-      transition: all 0.18s var(--ease);
+      border-radius: 999px; padding: 4px 11px; font-size: 11.5px; cursor: pointer; transition: all 0.18s var(--ease);
     }
-    .chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .chip:hover { color: var(--accent); border-color: var(--accent); }
 
-    .pagination {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
-    }
+    .pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 
-    .chat-shell {
-      display: flex; flex-direction: column;
-      height: calc(100vh - 108px);
-      min-height: 460px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      overflow: hidden;
-    }
-    .chat-box {
-      flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
-      padding: 20px 24px;
-    }
+    /* Chat */
+    .chat-shell { display: flex; flex-direction: column; height: calc(100vh - 108px); min-height: 460px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+    .chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 20px 24px; }
     .msg-wrap { display: flex; flex-direction: column; gap: 4px; max-width: 74%; animation: fadeUp 0.22s var(--ease) both; }
     .msg-wrap.user { align-self: flex-end; align-items: flex-end; }
     .msg-wrap.assistant { align-self: flex-start; align-items: flex-start; }
     .msg-role { font-family: var(--mono); font-size: 10.5px; color: var(--text-muted); padding: 0 4px; }
     .msg { padding: 11px 15px; border-radius: 13px; white-space: pre-wrap; font-size: 13.5px; line-height: 1.58; }
-    .msg.user { background: var(--inv-bg); color: var(--inv-text); border-bottom-right-radius: 4px; }
+    .msg.user { background: var(--accent); color: #ffffff; border-bottom-right-radius: 4px; }
     .msg.assistant { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
-    .chat-dock {
-      border-top: 1px solid var(--border);
-      background: rgba(9, 9, 11, 0.94);
-      backdrop-filter: blur(12px);
-      padding: 12px 18px 14px;
-    }
-    .thinking {
-      display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 10px;
-      background: var(--surface-2); border: 1px solid var(--border); color: var(--text-secondary);
-      font-size: 12.5px; align-self: flex-start;
-    }
+    .chat-dock { border-top: 1px solid var(--border); background: var(--surface); padding: 12px 18px 14px; }
+
+    .thinking { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-secondary); font-size: 12.5px; align-self: flex-start; }
     .dots { display: inline-flex; gap: 4px; }
-    .dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--text); animation: pulseDot 1.2s infinite ease-in-out; }
+    .dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: pulseDot 1.2s infinite ease-in-out; }
     .dots span:nth-child(2) { animation-delay: 0.2s; }
     .dots span:nth-child(3) { animation-delay: 0.4s; }
-    .shimmer { height: 74px; border-radius: 12px; border: 1px solid var(--border); background: linear-gradient(90deg, var(--surface) 25%, #18181b 50%, var(--surface) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
-    .empty-state { text-align: center; padding: 32px 16px; color: var(--text-muted); font-size: 13px; border: 1px dashed var(--border); border-radius: 12px; }
-    .banner { padding: 10px 14px; border: 1px solid var(--border-strong); background: var(--surface-2); border-radius: 10px; margin-bottom: 14px; font-size: 13px; }
+    .shimmer { height: 74px; border-radius: 12px; border: 1px solid var(--border); background: linear-gradient(90deg, var(--surface) 25%, var(--surface-2) 50%, var(--surface) 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
+    .empty-state { text-align: center; padding: 30px 16px; color: var(--text-muted); font-size: 13px; border: 1px dashed var(--border); border-radius: 12px; }
+    .banner { padding: 10px 14px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 10px; margin-bottom: 14px; font-size: 13px; color: var(--text); }
     .hidden { display: none !important; }
 
-    .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.78); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px; }
-    .modal { width: 100%; max-width: 700px; max-height: 90vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; animation: fadeUp 0.22s var(--ease) both; }
+    .modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.72); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .modal { width: 100%; max-width: 780px; max-height: 90vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 14px; padding: 20px; box-shadow: var(--shadow); animation: fadeUp 0.22s var(--ease) both; }
 
     @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     @keyframes pulseDot { 0%, 80%, 100% { opacity: 0.22; transform: scale(0.85); } 40% { opacity: 1; transform: scale(1); } }
     @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 
+    @media (max-width: 1024px) {
+      .jobs-split { grid-template-columns: 1fr; }
+      .detail-pane { position: static; max-height: none; }
+    }
     @media (max-width: 820px) {
       .sidebar { position: fixed; left: 0; top: 0; bottom: 0; transform: translateX(-100%); }
-      .sidebar.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0,0,0,0.9); }
+      .sidebar.open { transform: translateX(0); box-shadow: 0 0 40px rgba(0,0,0,0.6); }
       .menu-toggle { display: inline-flex; }
       .topbar { padding: 10px 14px; }
       main { padding: 14px 14px 56px; }
@@ -258,8 +298,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       .pipeline { grid-template-columns: 1fr; }
       .msg-wrap { max-width: 92%; }
       .chat-shell { height: calc(100vh - 88px); }
-      .chat-box { padding: 14px; }
-      .chat-dock { padding: 10px 12px; }
     }
   </style>
 </head>
@@ -268,30 +306,30 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <aside class="sidebar" id="sidebar">
       <div>
         <div class="brand">
-          <div class="brand-left"><span class="brand-dot"></span><span>JobKingoAI</span></div>
+          <div class="brand-left"><span class="brand-mark">JK</span><span>JobKingoAI</span></div>
           <span class="section-meta">v0.1</span>
         </div>
         <div class="nav-list" id="tabs">
           <button class="nav-btn active" onclick="showTab('overview', 'Overview & Analytics', this)">
-            <span class="nav-left"><span>Overview</span></span><span class="nav-badge" id="nav-b-overview">●</span>
+            <span>Overview</span><span class="nav-badge" id="nav-b-overview">●</span>
           </button>
-          <button class="nav-btn" onclick="showTab('jobs', 'Jobs Explorer', this)">
-            <span class="nav-left"><span>Jobs</span></span><span class="nav-badge" id="nav-b-jobs">0</span>
+          <button class="nav-btn" onclick="showTab('jobs', 'Jobs & Apply Workspace', this)">
+            <span>Jobs & Apply</span><span class="nav-badge" id="nav-b-jobs">0</span>
           </button>
           <button class="nav-btn" onclick="showTab('chat', 'AI Assistant', this)">
-            <span class="nav-left"><span>AI Chat</span></span><span class="nav-badge" id="nav-b-chat">0</span>
+            <span>AI Chat</span><span class="nav-badge" id="nav-b-chat">0</span>
           </button>
           <button class="nav-btn" onclick="showTab('resumes', 'ATS Resumes', this)">
-            <span class="nav-left"><span>Resumes</span></span><span class="nav-badge" id="nav-b-resumes">0</span>
+            <span>Resumes</span><span class="nav-badge" id="nav-b-resumes">0</span>
           </button>
           <button class="nav-btn" onclick="showTab('interview', 'Interview Prep', this)">
-            <span class="nav-left"><span>Interview</span></span><span class="nav-badge">AI</span>
+            <span>Interview</span><span class="nav-badge">AI</span>
           </button>
           <button class="nav-btn" onclick="showTab('followups', 'Follow-Up Queue', this)">
-            <span class="nav-left"><span>Follow-Ups</span></span><span class="nav-badge" id="nav-b-fups">0</span>
+            <span>Follow-Ups</span><span class="nav-badge" id="nav-b-fups">0</span>
           </button>
           <button class="nav-btn" onclick="showTab('settings', 'Settings & Profile', this)">
-            <span class="nav-left"><span>Settings</span></span><span class="nav-badge">⚙</span>
+            <span>Settings</span><span class="nav-badge">⚙</span>
           </button>
         </div>
       </div>
@@ -304,7 +342,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           </div>
           <div class="meter-bar"><div class="meter-fill" id="side-prof-bar"></div></div>
         </div>
-        <button class="btn btn-sm" style="width:100%;" onclick="generateGeneralResume()">+ New Resume PDF</button>
+        <button class="btn btn-sm" style="width:100%;" onclick="generateGeneralResume()">+ Generate Resume PDF</button>
       </div>
     </aside>
 
@@ -314,13 +352,27 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <button class="menu-toggle" onclick="toggleSidebar()">Menu</button>
           <span class="page-title" id="topbar-title">Overview & Analytics</span>
         </div>
-        <span class="status-pill" id="hdr-status">Syncing...</span>
+        <div class="topbar-right">
+          <span class="status-pill" id="hdr-status">Syncing...</span>
+          <button class="btn btn-ghost btn-sm" id="theme-btn" onclick="toggleTheme()">Light Mode</button>
+        </div>
       </div>
 
       <main>
         <div id="status-banner" class="banner hidden"></div>
 
         <section id="tab-overview">
+          <div class="guide-box" id="guide-box">
+            <div>
+              <div style="font-weight:500;font-size:14px;">Quick Start Guide</div>
+              <div class="section-meta" id="guide-text">1. Verify Profile & AI Key in Settings → 2. Click Find For Me in Jobs → 3. Review & Bulk Apply safely.</div>
+            </div>
+            <div class="row" style="margin-bottom:0;">
+              <button class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('#tabs button')[6].click()">Open Settings</button>
+              <button class="btn btn-sm" onclick="document.querySelectorAll('#tabs button')[1].click()">Explore Jobs</button>
+            </div>
+          </div>
+
           <div class="grid-metrics" id="metrics">
             <div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div><div class="shimmer"></div>
           </div>
@@ -345,12 +397,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           <div class="two-col">
             <div class="card">
               <div class="section-title" style="margin-bottom:10px;">Top Matched Skills</div>
-              <div id="top-skills" class="skills-bar"></div>
+              <div id="top-skills" style="display:flex;flex-wrap:wrap;gap:7px;"></div>
             </div>
             <div class="card">
               <div class="row" style="justify-content:space-between;margin-bottom:8px;">
                 <span class="section-title">Profile Readiness</span>
-                <span class="pill" id="prof-score-pill">--%</span>
+                <span class="pill pill-accent" id="prof-score-pill">--%</span>
               </div>
               <div class="section-meta" id="prof-score-detail">Checking profile...</div>
             </div>
@@ -365,11 +417,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         <section id="tab-jobs" class="hidden">
           <div class="row">
-            <input id="search-q" type="text" placeholder="Search live boards (e.g. python, fastapi, react)..." onkeydown="if(event.key==='Enter')searchJobs()" />
+            <input id="search-q" type="text" placeholder="Search live across 7 boards (e.g. python, react, ai)..." onkeydown="if(event.key==='Enter')searchJobs()" />
             <button id="search-btn" class="btn" onclick="searchJobs()">Search Live</button>
-            <button id="forme-btn" class="btn btn-ghost" onclick="searchForMe()">Find For Me</button>
+            <button id="forme-btn" class="btn btn-royal" onclick="searchForMe()">Find For Me</button>
           </div>
-          <div class="row" style="margin-bottom:14px;">
+
+          <div class="row" style="margin-bottom:12px;">
             <select id="filter-remote" onchange="resetPageAndRender()" style="width:auto;min-width:130px;">
               <option value="all">All Work Modes</option>
               <option value="remote">Remote Only</option>
@@ -378,37 +431,101 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <select id="filter-location" onchange="resetPageAndRender()" style="width:auto;min-width:150px;">
               <option value="">All Locations</option>
             </select>
-            <select id="filter-score" onchange="resetPageAndRender()" style="width:auto;min-width:130px;">
+            <select id="filter-score" onchange="resetPageAndRender()" style="width:auto;min-width:125px;">
               <option value="0">All Scores (0%+)</option>
               <option value="50">50%+ Match</option>
               <option value="70">70%+ Match</option>
             </select>
-            <select id="filter-sort" onchange="resetPageAndRender()" style="width:auto;min-width:130px;">
+            <select id="filter-sort" onchange="resetPageAndRender()" style="width:auto;min-width:135px;">
               <option value="score">Sort: Highest Match</option>
               <option value="company">Sort: Company A-Z</option>
               <option value="title">Sort: Role A-Z</option>
             </select>
             <input id="filter-text" type="text" placeholder="Filter title, company, skill..." oninput="resetPageAndRender()" style="min-width:160px;" />
           </div>
+
+          <div class="card" style="padding:10px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
+            <div class="row" style="margin-bottom:0;">
+              <button class="btn btn-ghost btn-sm" onclick="selectPageJobs()">Select Page</button>
+              <button class="btn btn-ghost btn-sm" onclick="selectTopJobs()">Select Top 70%+</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearSelection()">Clear</button>
+              <span class="section-meta" id="bulk-count-meta">0 selected</span>
+            </div>
+            <button id="bulk-prep-btn" class="btn btn-sm" onclick="openBulkModal()">Bulk Prepare & Review</button>
+          </div>
+
           <div id="search-thinking" class="thinking hidden" style="margin-bottom:12px;">
             <div class="dots"><span></span><span></span><span></span></div>
-            <span>Scanning live job boards and scoring match fit...</span>
+            <span>Scraping 7 job boards & extracting recruiter emails...</span>
           </div>
-          <div id="jobs-list"></div>
-          <div class="pagination">
-            <div class="row" style="margin-bottom:0;">
-              <span class="section-meta" id="jobs-count-meta">0 jobs</span>
-              <select id="page-size" onchange="resetPageAndRender()" style="width:auto;padding:5px 8px;font-size:12px;">
-                <option value="10">10 / page</option>
-                <option value="20" selected>20 / page</option>
-                <option value="50">50 / page</option>
-              </select>
+
+          <div class="jobs-split">
+            <div>
+              <div id="jobs-list"></div>
+              <div class="pagination">
+                <div class="row" style="margin-bottom:0;">
+                  <span class="section-meta" id="jobs-count-meta">0 jobs</span>
+                  <select id="page-size" onchange="resetPageAndRender()" style="width:auto;padding:5px 8px;font-size:12px;">
+                    <option value="10">10 / page</option>
+                    <option value="20" selected>20 / page</option>
+                    <option value="50">50 / page</option>
+                  </select>
+                </div>
+                <div class="row" style="margin-bottom:0;">
+                  <button id="pg-prev" class="btn btn-ghost btn-sm" onclick="changePage(-1)">Prev</button>
+                  <span class="section-meta" id="pg-info">Page 1 / 1</span>
+                  <button id="pg-next" class="btn btn-ghost btn-sm" onclick="changePage(1)">Next</button>
+                </div>
+              </div>
             </div>
-            <div class="row" style="margin-bottom:0;">
-              <button id="pg-prev" class="btn btn-ghost btn-sm" onclick="changePage(-1)">Prev</button>
-              <span class="section-meta" id="pg-info">Page 1 / 1</span>
-              <button id="pg-next" class="btn btn-ghost btn-sm" onclick="changePage(1)">Next</button>
-            </div>
+
+            <aside class="detail-pane" id="detail-pane">
+              <div class="empty-state" id="pane-empty">Select any job on the left to inspect details, run AI Deep Match, tailor your PDF, or send an application email here.</div>
+              <div id="pane-content" class="hidden">
+                <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+                  <span style="font-weight:500;font-size:15px;" id="dp-title"></span>
+                  <span class="pill pill-accent" id="dp-score"></span>
+                </div>
+                <div class="section-meta" id="dp-meta" style="margin-bottom:12px;"></div>
+                <div class="pane-tabs">
+                  <button class="pane-tab active" id="ptab-details" onclick="switchPaneTab('details')">Job Details</button>
+                  <button class="pane-tab" id="ptab-apply" onclick="switchPaneTab('apply')">Prepare & Apply</button>
+                </div>
+
+                <div id="pane-details-body">
+                  <div id="dp-evidence" style="margin-bottom:12px;"></div>
+                  <div id="dp-ai-box" class="card hidden" style="margin-bottom:12px;background:var(--surface-2);"></div>
+                  <div id="dp-desc" style="white-space:pre-wrap;font-size:13px;color:var(--text-secondary);max-height:320px;overflow-y:auto;border:1px solid var(--border);padding:12px;border-radius:9px;margin-bottom:14px;"></div>
+                  <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+                    <button id="dp-ai-btn" class="btn btn-ghost btn-sm" onclick="runJobAIMatch()">AI Deep Match</button>
+                    <a id="dp-url" class="btn btn-ghost btn-sm" href="#" target="_blank">Open URL</a>
+                    <button class="btn btn-sm" onclick="switchPaneTab('apply')">Prepare & Apply →</button>
+                  </div>
+                </div>
+
+                <div id="pane-apply-body" class="hidden">
+                  <div id="dp-val" class="section-meta" style="margin-bottom:10px;"></div>
+                  <div class="field"><label>Recipient Email (blank to save only)</label><input id="dp-to" type="text" /></div>
+                  <div class="field"><label>Subject</label><input id="dp-subj" type="text" /></div>
+                  <div class="row" style="margin-bottom:8px;">
+                    <span class="section-meta">AI Tone:</span>
+                    <button class="chip" onclick="quickRewrite('Make it concise under 110 words')">Concise</button>
+                    <button class="chip" onclick="quickRewrite('Highlight technical architecture and impact')">Technical</button>
+                    <button class="chip" onclick="quickRewrite('Direct startup founder-friendly tone')">Startup</button>
+                  </div>
+                  <div class="field"><label>Email Body (zero placeholders enforced)</label><textarea id="dp-body" rows="8"></textarea></div>
+                  <div id="dp-pdf" class="section-meta" style="margin-bottom:10px;"></div>
+                  <div class="row" style="margin-bottom:12px;">
+                    <input id="dp-ai-instr" type="text" placeholder="Custom AI rewrite instruction..." />
+                    <button id="dp-rewrite-btn" class="btn btn-ghost btn-sm" onclick="aiRewritePaneEmail()">AI Rewrite</button>
+                  </div>
+                  <div class="row" style="margin-bottom:0;justify-content:flex-end;">
+                    <button class="btn btn-ghost btn-sm" onclick="generateJobResume(currentJobIdx, this)">Rebuild PDF</button>
+                    <button id="dp-send-btn" class="btn btn-sm" onclick="sendPaneApply()">Confirm & Send</button>
+                  </div>
+                </div>
+              </div>
+            </aside>
           </div>
         </section>
 
@@ -499,7 +616,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <div class="field"><label>SMTP Port</label><input id="set-smtp-port" type="number" /></div>
               <div class="field"><label>Email / Username</label><input id="set-smtp-user" type="text" /></div>
               <div class="field"><label>App Password (leave blank to keep)</label><input id="set-smtp-pass" type="password" /></div>
-              <div class="field"><label><input id="set-smtp-dry" type="checkbox" style="width:auto;margin-right:8px;" />Dry-Run Safe Mode (.eml preview)</label></div>
+              <div class="field"><label><input id="set-smtp-dry" type="checkbox" style="margin-right:8px;" />Dry-Run Safe Mode (.eml preview)</label></div>
               <div class="row" style="margin-bottom:0;">
                 <button class="btn" onclick="saveSMTP()">Save SMTP</button>
                 <button class="btn btn-ghost" onclick="testSMTP()">Test SMTP</button>
@@ -523,7 +640,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <div class="field"><label>Years of Experience</label><input id="set-prof-yrs" type="number" /></div>
               <div class="field"><label>Min Target Salary (Annual USD)</label><input id="set-prof-sal" type="number" /></div>
             </div>
-            <div class="field"><label><input id="set-prof-remote" type="checkbox" style="width:auto;margin-right:8px;" />Prefer Remote Roles when auto-scraping</label></div>
+            <div class="field"><label><input id="set-prof-remote" type="checkbox" style="margin-right:8px;" />Prefer Remote Roles when auto-scraping</label></div>
             <div class="field"><label>Skills (comma-separated)</label><input id="set-prof-skills" type="text" /></div>
             <div class="field"><label>Summary</label><textarea id="set-prof-sum" rows="3"></textarea></div>
             <button class="btn" onclick="saveProfile()">Save Profile</button>
@@ -533,52 +650,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
-  <div id="apply-modal" class="modal-backdrop hidden">
+  <!-- Bulk Apply Modal -->
+  <div id="bulk-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-        <span class="section-title" id="modal-title">Pre-Send Application Review</span>
-        <button class="btn btn-ghost btn-sm" onclick="closeModal()">Close</button>
+        <span class="section-title">Bulk Prepare & Review Queue</span>
+        <button class="btn btn-ghost btn-sm" onclick="closeBulkModal()">Close</button>
       </div>
-      <div id="modal-val" class="section-meta" style="margin-bottom:10px;"></div>
-      <div class="field"><label>Recipient Email (blank to save only)</label><input id="modal-to" type="text" /></div>
-      <div class="field"><label>Subject</label><input id="modal-subj" type="text" /></div>
-      <div class="row" style="margin-bottom:8px;">
-        <span class="section-meta">AI Tone:</span>
-        <button class="chip" onclick="quickRewrite('Make it concise and under 110 words')">Concise</button>
-        <button class="chip" onclick="quickRewrite('Emphasize technical architecture and production impact')">Technical</button>
-        <button class="chip" onclick="quickRewrite('Direct, founder-friendly startup tone')">Startup</button>
-      </div>
-      <div class="field"><label>Email Body (zero placeholders enforced)</label><textarea id="modal-body" rows="8"></textarea></div>
-      <div id="modal-pdf" class="section-meta" style="margin-bottom:10px;"></div>
-      <div class="row" style="margin-bottom:12px;">
-        <input id="modal-ai-instr" type="text" placeholder="Custom AI rewrite instruction..." />
-        <button id="modal-ai-btn" class="btn btn-ghost btn-sm" onclick="aiRewriteModalEmail()">AI Rewrite</button>
-      </div>
-      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
-        <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
-        <button id="modal-send-btn" class="btn" onclick="confirmSendModal()">Confirm & Send</button>
+      <div class="section-meta" style="margin-bottom:12px;">Review or edit every prepared email below before sending. Placeholders and duplicates are automatically blocked.</div>
+      <div id="bulk-queue-list"></div>
+      <div class="row" style="margin-top:14px;margin-bottom:0;justify-content:flex-end;">
+        <button class="btn btn-ghost" onclick="closeBulkModal()">Cancel</button>
+        <button id="bulk-send-btn" class="btn" onclick="sendBulkQueue()">Send All Valid Emails</button>
       </div>
     </div>
   </div>
 
-  <div id="job-modal" class="modal-backdrop hidden">
-    <div class="modal">
-      <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-        <span class="section-title" id="jmodal-title">Job Details</span>
-        <button class="btn btn-ghost btn-sm" onclick="closeJobModal()">Close</button>
-      </div>
-      <div id="jmodal-meta" class="section-meta" style="margin-bottom:10px;"></div>
-      <div id="jmodal-evidence" style="margin-bottom:12px;"></div>
-      <div id="jmodal-ai-box" class="card hidden" style="margin-bottom:12px;"></div>
-      <div id="jmodal-desc" style="white-space:pre-wrap;font-size:13px;color:var(--text-secondary);max-height:280px;overflow-y:auto;border:1px solid var(--border);padding:12px;border-radius:9px;margin-bottom:14px;"></div>
-      <div class="row" style="margin-bottom:0;justify-content:flex-end;">
-        <button id="jmodal-ai-btn" class="btn btn-ghost" onclick="runJobAIMatch()">Run AI Deep Match</button>
-        <a id="jmodal-url" class="btn btn-ghost" href="#" target="_blank">Open Job URL</a>
-        <button id="jmodal-apply-btn" class="btn" onclick="openApplyFromJobModal()">Prepare & Review Email</button>
-      </div>
-    </div>
-  </div>
-
+  <!-- Resume Edit Modal -->
   <div id="resume-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="row" style="justify-content:space-between;margin-bottom:10px;">
@@ -597,6 +685,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
   </div>
 
+  <!-- Autofill Modal -->
   <div id="autofill-modal" class="modal-backdrop hidden">
     <div class="modal">
       <div class="row" style="justify-content:space-between;margin-bottom:10px;">
@@ -613,11 +702,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
   <script>
     let allJobs = [];
+    let currentFiltered = [];
     let currentPage = 1;
+    let selectedJobIndices = new Set();
     let currentJobIdx = null;
-    let currentResumeFile = '';
-    let currentPrepJobIdx = null;
     let currentPrepPdf = '';
+    let currentResumeFile = '';
+    let bulkQueue = [];
+
+    // Theme init
+    (function initTheme() {
+      const saved = localStorage.getItem('jk_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', saved);
+      const btn = document.getElementById('theme-btn');
+      if (btn) btn.textContent = saved === 'dark' ? 'Light Mode' : 'Dark Mode';
+    })();
+
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+      const next = cur === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('jk_theme', next);
+      document.getElementById('theme-btn').textContent = next === 'dark' ? 'Light Mode' : 'Dark Mode';
+    }
 
     function toggleSidebar() { document.getElementById('sidebar').classList.toggle('open'); }
 
@@ -649,10 +756,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     }
 
     function scoreSentiment(score) {
-      if (score >= 85) return 'Strong Fit';
-      if (score >= 70) return 'Good Fit';
-      if (score >= 50) return 'Moderate';
-      return 'Stretch';
+      if (score >= 85) return {label: 'Strong Fit', cls: 'pill-good'};
+      if (score >= 70) return {label: 'Good Fit', cls: 'pill-accent'};
+      if (score >= 50) return {label: 'Moderate', cls: 'pill-royal'};
+      return {label: 'Stretch', cls: ''};
     }
 
     function renderBarChart(containerId, items) {
@@ -666,11 +773,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
               <span class="section-meta">${x.val}</span>
             </div>
             <div style="height:6px;background:var(--surface-3);border-radius:999px;overflow:hidden;">
-              <div style="height:100%;width:${pct}%;background:var(--inv-bg);transition:width 0.5s var(--ease);"></div>
+              <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,var(--royal),var(--accent));transition:width 0.5s var(--ease);"></div>
             </div>
           </div>`;
       }).join('');
     }
+
+    function updateBulkMeta() {
+      document.getElementById('bulk-count-meta').textContent = selectedJobIndices.size + ' selected';
+    }
+    function toggleSelectJob(idx, ev) {
+      ev.stopPropagation();
+      if (selectedJobIndices.has(idx)) selectedJobIndices.delete(idx);
+      else selectedJobIndices.add(idx);
+      updateBulkMeta();
+    }
+    function selectPageJobs() {
+      const pageSize = parseInt(document.getElementById('page-size').value || '20', 10);
+      const slice = currentFiltered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+      slice.forEach(x => selectedJobIndices.add(x.origIdx));
+      renderJobs(); updateBulkMeta();
+    }
+    function selectTopJobs() {
+      allJobs.forEach((j, i) => { if ((j.match_score || 0) >= 70) selectedJobIndices.add(i + 1); });
+      renderJobs(); updateBulkMeta();
+    }
+    function clearSelection() { selectedJobIndices.clear(); renderJobs(); updateBulkMeta(); }
 
     function resetPageAndRender() { currentPage = 1; renderJobs(); }
     function changePage(delta) { currentPage += delta; renderJobs(); }
@@ -683,7 +811,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const q = document.getElementById('filter-text').value.trim().toLowerCase();
       const pageSize = parseInt(document.getElementById('page-size').value || '20', 10);
 
-      let filtered = allJobs.map((j, i) => ({j, origIdx: i + 1})).filter(({j}) => {
+      currentFiltered = allJobs.map((j, i) => ({j, origIdx: i + 1})).filter(({j}) => {
         if (remoteMode === 'remote' && !j.remote) return false;
         if (remoteMode === 'onsite' && j.remote) return false;
         if (locVal && !(j.location || '').toLowerCase().includes(locVal)) return false;
@@ -695,35 +823,186 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         return true;
       });
 
-      if (sortBy === 'company') filtered.sort((a, b) => (a.j.company || '').localeCompare(b.j.company || ''));
-      else if (sortBy === 'title') filtered.sort((a, b) => (a.j.title || '').localeCompare(b.j.title || ''));
-      else filtered.sort((a, b) => (b.j.match_score || 0) - (a.j.match_score || 0));
+      if (sortBy === 'company') currentFiltered.sort((a, b) => (a.j.company || '').localeCompare(b.j.company || ''));
+      else if (sortBy === 'title') currentFiltered.sort((a, b) => (a.j.title || '').localeCompare(b.j.title || ''));
+      else currentFiltered.sort((a, b) => (b.j.match_score || 0) - (a.j.match_score || 0));
 
-      const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+      const totalPages = Math.max(1, Math.ceil(currentFiltered.length / pageSize));
       currentPage = Math.max(1, Math.min(currentPage, totalPages));
-      const slice = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+      const slice = currentFiltered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
-      document.getElementById('jobs-count-meta').textContent = filtered.length + ' of ' + allJobs.length + ' jobs';
+      document.getElementById('jobs-count-meta').textContent = currentFiltered.length + ' of ' + allJobs.length + ' jobs';
       document.getElementById('pg-info').textContent = 'Page ' + currentPage + ' / ' + totalPages;
       document.getElementById('pg-prev').disabled = currentPage <= 1;
       document.getElementById('pg-next').disabled = currentPage >= totalPages;
 
-      document.getElementById('jobs-list').innerHTML = slice.map(({j, origIdx}, i) => `
-        <div class="card" style="margin-bottom:10px;animation-delay:${Math.min(i, 8) * 18}ms">
-          <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-            <span style="font-weight:500;font-size:14px;">#${origIdx} ${esc(j.title)} · ${esc(j.company)}</span>
-            <span class="pill">${j.match_score}% · ${scoreSentiment(j.match_score)} <span class="sentiment-bar"><span class="sentiment-fill" style="width:${j.match_score}%"></span></span></span>
+      document.getElementById('jobs-list').innerHTML = slice.map(({j, origIdx}) => {
+        const s = scoreSentiment(j.match_score);
+        const selCls = origIdx === currentJobIdx ? 'selected' : '';
+        const checked = selectedJobIndices.has(origIdx) ? 'checked' : '';
+        return `
+        <div class="job-card ${selCls}" onclick="selectJob(${origIdx})">
+          <div class="row" style="justify-content:space-between;margin-bottom:5px;">
+            <div class="row" style="margin-bottom:0;gap:8px;">
+              <input type="checkbox" ${checked} onclick="toggleSelectJob(${origIdx}, event)" />
+              <span style="font-weight:500;font-size:13.5px;">#${origIdx} ${esc(j.title)}</span>
+            </div>
+            <span class="pill ${s.cls}">${j.match_score}% · ${s.label} <span class="sentiment-bar"><span class="sentiment-fill" style="width:${j.match_score}%"></span></span></span>
           </div>
-          <div class="section-meta">${j.remote ? 'Remote' : 'Onsite'} · ${esc(j.location)} · ${esc(j.apply_email || 'Web URL')} · Exp: ${esc(j.experience_fit || 'N/A')} · Salary: ${esc(j.salary_fit || 'N/A')}</div>
-          <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;">
-            ${(j.matched_skills||[]).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No direct skill tags</span>'}
+          <div class="section-meta">${esc(j.company)} · ${j.remote ? 'Remote' : 'Onsite'} · ${esc(j.location)} · ${esc(j.apply_email || 'Web URL')}</div>
+          <div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:5px;">
+            ${(j.matched_skills||[]).slice(0,5).map(sk => `<span class="pill">${esc(sk)}</span>`).join('')}
           </div>
-          <div class="row" style="margin-top:12px;margin-bottom:0;">
-            <button class="btn btn-ghost btn-sm" onclick="openJobModal(${origIdx})">View Details & AI Match</button>
-            <button class="btn btn-sm" onclick="openApplyModal(${origIdx})">Prepare & Review Email</button>
-            <button class="btn btn-ghost btn-sm" onclick="generateJobResume(${origIdx}, this)">Tailor Resume PDF</button>
-          </div>
-        </div>`).join('') || '<div class="empty-state">No jobs match the current filters.</div>';
+        </div>`;
+      }).join('') || '<div class="empty-state">No jobs match the current filters.</div>';
+    }
+
+    function selectJob(jobIdx) {
+      currentJobIdx = jobIdx;
+      renderJobs();
+      const j = allJobs[jobIdx - 1];
+      if (!j) return;
+      document.getElementById('pane-empty').classList.add('hidden');
+      document.getElementById('pane-content').classList.remove('hidden');
+      const s = scoreSentiment(j.match_score);
+      document.getElementById('dp-title').textContent = '#' + jobIdx + ' ' + j.title + ' · ' + j.company;
+      const scoreEl = document.getElementById('dp-score');
+      scoreEl.textContent = j.match_score + '% · ' + s.label;
+      scoreEl.className = 'pill ' + s.cls;
+      document.getElementById('dp-meta').textContent =
+        (j.remote ? 'Remote' : 'Onsite') + ' · ' + j.location + ' · ' + (j.apply_email || 'Web Apply') + ' · Salary: ' + (j.salary_fit || 'N/A');
+
+      const ev = j.skill_evidence || {};
+      const evKeys = Object.keys(ev);
+      document.getElementById('dp-evidence').innerHTML = evKeys.length
+        ? '<div class="section-meta" style="margin-bottom:4px;">Resume Skill Evidence:</div>' +
+          evKeys.slice(0, 5).map(k => `<div class="app-sub"><strong style="color:var(--text);font-weight:500;">${esc(k)}:</strong> ${esc((ev[k]||[])[0] || '')}</div>`).join('')
+        : '';
+      const aiBox = document.getElementById('dp-ai-box');
+      if (j.ai_notes) { aiBox.textContent = j.ai_notes; aiBox.classList.remove('hidden'); }
+      else { aiBox.classList.add('hidden'); }
+      document.getElementById('dp-desc').textContent = j.description || 'No description provided.';
+      const urlBtn = document.getElementById('dp-url');
+      if (j.url) { urlBtn.href = j.url; urlBtn.classList.remove('hidden'); } else { urlBtn.classList.add('hidden'); }
+      switchPaneTab('details');
+    }
+
+    async function switchPaneTab(tab) {
+      document.getElementById('ptab-details').classList.toggle('active', tab === 'details');
+      document.getElementById('ptab-apply').classList.toggle('active', tab === 'apply');
+      document.getElementById('pane-details-body').classList.toggle('hidden', tab !== 'details');
+      document.getElementById('pane-apply-body').classList.toggle('hidden', tab !== 'apply');
+      if (tab === 'apply' && currentJobIdx) {
+        await preparePaneApply(currentJobIdx);
+      }
+    }
+
+    async function preparePaneApply(jobIdx) {
+      try {
+        document.getElementById('dp-val').textContent = 'Preparing tailored PDF & email...';
+        const data = await api('/api/apply/prepare', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_index: jobIdx})
+        });
+        currentPrepPdf = data.pdf_path;
+        document.getElementById('dp-val').textContent = 'Validation: ' + data.score + '/100 (' + (data.passed ? 'PASSED' : 'CHECK WARNINGS') + ')';
+        document.getElementById('dp-to').value = data.to_email || '';
+        document.getElementById('dp-subj').value = data.subject || '';
+        document.getElementById('dp-body').value = data.body || '';
+        document.getElementById('dp-pdf').textContent = 'Attached PDF: ' + data.pdf_file;
+      } catch (err) { showBanner(err.message); }
+    }
+
+    function quickRewrite(instr) { document.getElementById('dp-ai-instr').value = instr; aiRewritePaneEmail(); }
+    async function aiRewritePaneEmail() {
+      if (!currentJobIdx) return;
+      const btn = document.getElementById('dp-rewrite-btn'); btn.disabled = true;
+      try {
+        const res = await api('/api/apply/rewrite', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ job_index: currentJobIdx, body: document.getElementById('dp-body').value, instruction: document.getElementById('dp-ai-instr').value || 'Make concise' })
+        });
+        document.getElementById('dp-body').value = res.body;
+        showBanner('AI rewrote email draft.');
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function sendPaneApply() {
+      if (!currentJobIdx) return;
+      const btn = document.getElementById('dp-send-btn'); btn.disabled = true;
+      try {
+        const res = await api('/api/apply/send', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({
+            job_index: currentJobIdx, to_email: document.getElementById('dp-to').value,
+            subject: document.getElementById('dp-subj').value, body: document.getElementById('dp-body').value, pdf_path: currentPrepPdf,
+          })
+        });
+        showBanner(res.message || 'Sent!'); await loadAll();
+      } catch (err) { showBanner('Blocked: ' + err.message); }
+      finally { btn.disabled = false; }
+    }
+
+    async function openBulkModal() {
+      const btn = document.getElementById('bulk-prep-btn'); btn.disabled = true;
+      showBanner('Preparing bulk applications...');
+      try {
+        const indices = Array.from(selectedJobIndices);
+        const res = await api('/api/bulk/prepare', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({job_indices: indices})
+        });
+        bulkQueue = res.items || [];
+        renderBulkQueue();
+        document.getElementById('bulk-modal').classList.remove('hidden');
+        showBanner('');
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
+    }
+    function closeBulkModal() { document.getElementById('bulk-modal').classList.add('hidden'); }
+    function removeBulkItem(i) { bulkQueue.splice(i, 1); renderBulkQueue(); }
+
+    function renderBulkQueue() {
+      document.getElementById('bulk-queue-list').innerHTML = bulkQueue.length
+        ? bulkQueue.map((item, i) => `
+          <div class="card" style="margin-bottom:10px;padding:12px;">
+            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+              <span style="font-weight:500;">${esc(item.job_title)} · ${esc(item.company)}</span>
+              <div class="row" style="margin-bottom:0;">
+                ${item.duplicate
+                  ? `<span class="pill pill-accent">${esc(item.duplicate)}</span>`
+                  : `<span class="pill ${item.passed ? 'pill-good' : 'pill-royal'}">${item.score}/100</span>`}
+                <button class="btn btn-ghost btn-sm" onclick="removeBulkItem(${i})">Remove</button>
+              </div>
+            </div>
+            ${item.duplicate ? '' : `
+              <div class="two-col" style="margin-bottom:6px;gap:8px;">
+                <input type="text" value="${esc(item.to_email)}" placeholder="Recipient email (blank = save)" onchange="bulkQueue[${i}].to_email=this.value" />
+                <input type="text" value="${esc(item.subject)}" onchange="bulkQueue[${i}].subject=this.value" />
+              </div>
+              <textarea rows="3" onchange="bulkQueue[${i}].body=this.value">${esc(item.body)}</textarea>
+            `}
+          </div>`).join('')
+        : '<div class="empty-state">No jobs queued. Select jobs on the left or ensure you have 70%+ matches.</div>';
+    }
+
+    async function sendBulkQueue() {
+      const valid = bulkQueue.filter(x => !x.duplicate);
+      if (!valid.length) { showBanner('No valid non-duplicate items to send.'); return; }
+      const btn = document.getElementById('bulk-send-btn'); btn.disabled = true;
+      try {
+        const res = await api('/api/bulk/send', {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({items: valid})
+        });
+        closeBulkModal();
+        const okCount = (res.results || []).filter(r => r.ok).length;
+        showBanner('Bulk apply complete: ' + okCount + '/' + valid.length + ' processed.');
+        clearSelection();
+        await loadAll();
+      } catch (err) { showBanner(err.message); }
+      finally { btn.disabled = false; }
     }
 
     async function loadAll() {
@@ -772,7 +1051,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         ]);
 
         document.getElementById('top-skills').innerHTML =
-          (analytics.top_matched_skills || []).map(s => `<span class="pill">${esc(s)}</span>`).join('') || '<span class="section-meta">No matched skills yet</span>';
+          (analytics.top_matched_skills || []).map(s => `<span class="pill pill-royal">${esc(s)}</span>`).join('') || '<span class="section-meta">No matched skills yet</span>';
 
         document.getElementById('pipeline-meta').textContent = apps.length + ' total tracked';
         document.getElementById('pipeline').innerHTML = stages.map(st => {
@@ -850,7 +1129,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       try { await api('/api/applications/status', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({id, status}) }); await loadAll(); }
       catch (err) { showBanner(err.message); }
     }
-
     async function searchJobs() {
       const q = document.getElementById('search-q').value || 'python';
       const btn = document.getElementById('search-btn'); const think = document.getElementById('search-thinking');
@@ -859,7 +1137,6 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; think.classList.add('hidden'); }
     }
-
     async function searchForMe() {
       const btn = document.getElementById('forme-btn'); const think = document.getElementById('search-thinking');
       btn.disabled = true; think.classList.remove('hidden');
@@ -867,9 +1144,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; think.classList.add('hidden'); }
     }
-
     function sendChip(text) { document.getElementById('chat-in').value = text; sendChat(); }
-
     async function sendChat() {
       const inp = document.getElementById('chat-in'); const btn = document.getElementById('chat-btn'); const think = document.getElementById('chat-thinking');
       const msg = inp.value.trim(); if (!msg) return; inp.value = '';
@@ -881,137 +1156,54 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       catch (err) { showBanner('Chat error: ' + err.message); }
       finally { btn.disabled = false; think.classList.add('hidden'); }
     }
-
     async function generateGeneralResume() {
       const think = document.getElementById('resume-thinking'); if (think) think.classList.remove('hidden');
       try { const res = await api('/api/resumes/generate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' }); showBanner('Resume saved: ' + res.file); await loadAll(); }
       catch (err) { showBanner(err.message); }
       finally { if (think) think.classList.add('hidden'); }
     }
-
     async function generateJobResume(jobIdx, btn) {
       if (btn) btn.disabled = true;
       try { const res = await api('/api/resumes/generate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({job_index: jobIdx}) }); showBanner('Tailored resume saved: ' + res.file); await loadAll(); }
       catch (err) { showBanner(err.message); }
       finally { if (btn) btn.disabled = false; }
     }
-
-    async function openApplyModal(jobIdx) {
-      try {
-        showBanner('Preparing tailored PDF & email...');
-        const data = await api('/api/apply/prepare', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({job_index: jobIdx}) });
-        currentPrepJobIdx = jobIdx; currentPrepPdf = data.pdf_path;
-        document.getElementById('modal-title').textContent = 'Review: ' + data.job_title + ' · ' + data.company;
-        document.getElementById('modal-val').textContent = 'Validation: ' + data.score + '/100 (' + (data.passed ? 'PASSED' : 'CHECK WARNINGS') + ')';
-        document.getElementById('modal-to').value = data.to_email || '';
-        document.getElementById('modal-subj').value = data.subject || '';
-        document.getElementById('modal-body').value = data.body || '';
-        document.getElementById('modal-pdf').textContent = 'Attached PDF: ' + data.pdf_file;
-        document.getElementById('apply-modal').classList.remove('hidden');
-        showBanner('');
-      } catch (err) { showBanner(err.message); }
-    }
-    function closeModal() { document.getElementById('apply-modal').classList.add('hidden'); }
-
-    function quickRewrite(instr) { document.getElementById('modal-ai-instr').value = instr; aiRewriteModalEmail(); }
-
-    async function aiRewriteModalEmail() {
-      const btn = document.getElementById('modal-ai-btn'); btn.disabled = true;
-      try {
-        const res = await api('/api/apply/rewrite', {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ job_index: currentPrepJobIdx, body: document.getElementById('modal-body').value, instruction: document.getElementById('modal-ai-instr').value || 'Make concise' })
-        });
-        document.getElementById('modal-body').value = res.body;
-        showBanner('AI rewrote email draft.');
-      } catch (err) { showBanner(err.message); }
-      finally { btn.disabled = false; }
-    }
-
-    async function confirmSendModal() {
-      const btn = document.getElementById('modal-send-btn'); btn.disabled = true;
-      try {
-        const res = await api('/api/apply/send', {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({
-            job_index: currentPrepJobIdx, to_email: document.getElementById('modal-to').value,
-            subject: document.getElementById('modal-subj').value, body: document.getElementById('modal-body').value, pdf_path: currentPrepPdf,
-          })
-        });
-        closeModal(); showBanner(res.message || 'Done'); await loadAll();
-      } catch (err) { showBanner('Send blocked: ' + err.message); }
-      finally { btn.disabled = false; }
-    }
-
-    function openJobModal(jobIdx) {
-      const j = allJobs[jobIdx - 1]; if (!j) return; currentJobIdx = jobIdx;
-      document.getElementById('jmodal-title').textContent = '#' + jobIdx + ' ' + j.title + ' · ' + j.company;
-      document.getElementById('jmodal-meta').textContent = j.match_score + '% match (' + scoreSentiment(j.match_score) + ') · ' + (j.remote ? 'Remote' : 'Onsite') + ' · ' + j.location + ' · ' + (j.apply_email || 'Web Apply');
-      const ev = j.skill_evidence || {}; const evKeys = Object.keys(ev);
-      document.getElementById('jmodal-evidence').innerHTML = evKeys.length
-        ? '<div class="section-meta" style="margin-bottom:4px;">Skill Evidence:</div>' + evKeys.slice(0, 5).map(k => `<div class="app-sub"><strong style="color:var(--text);font-weight:500;">${esc(k)}:</strong> ${esc((ev[k]||[])[0] || '')}</div>`).join('') : '';
-      const aiBox = document.getElementById('jmodal-ai-box');
-      if (j.ai_notes) { aiBox.textContent = j.ai_notes; aiBox.classList.remove('hidden'); } else { aiBox.classList.add('hidden'); }
-      document.getElementById('jmodal-desc').textContent = j.description || 'No description provided.';
-      const urlBtn = document.getElementById('jmodal-url');
-      if (j.url) { urlBtn.href = j.url; urlBtn.classList.remove('hidden'); } else { urlBtn.classList.add('hidden'); }
-      document.getElementById('job-modal').classList.remove('hidden');
-    }
-    function closeJobModal() { document.getElementById('job-modal').classList.add('hidden'); }
-    function openApplyFromJobModal() { const idx = currentJobIdx; closeJobModal(); if (idx) openApplyModal(idx); }
-
     async function runJobAIMatch() {
       if (!currentJobIdx) return;
-      const btn = document.getElementById('jmodal-ai-btn'); btn.disabled = true; btn.textContent = 'Analyzing...';
+      const btn = document.getElementById('dp-ai-btn'); btn.disabled = true; btn.textContent = 'Analyzing...';
       try {
         const res = await api('/api/jobs/ai-match', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({job_index: currentJobIdx}) });
-        const aiBox = document.getElementById('jmodal-ai-box');
+        const aiBox = document.getElementById('dp-ai-box');
         aiBox.textContent = 'AI Score: ' + res.score + '% — ' + res.summary + (res.tailored_pitch ? '\\nPitch: ' + res.tailored_pitch : '');
         aiBox.classList.remove('hidden'); await loadAll();
       } catch (err) { showBanner(err.message); }
-      finally { btn.disabled = false; btn.textContent = 'Run AI Deep Match'; }
+      finally { btn.disabled = false; btn.textContent = 'AI Deep Match'; }
     }
-
     async function openResumeModal(fname) {
-      try {
-        const res = await api('/api/resumes/content?file=' + encodeURIComponent(fname));
-        currentResumeFile = fname; document.getElementById('rmodal-title').textContent = 'Edit / Improve: ' + fname;
-        document.getElementById('rmodal-md').value = res.markdown || '';
-        document.getElementById('resume-modal').classList.remove('hidden');
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/resumes/content?file=' + encodeURIComponent(fname)); currentResumeFile = fname; document.getElementById('rmodal-title').textContent = 'Edit / Improve: ' + fname; document.getElementById('rmodal-md').value = res.markdown || ''; document.getElementById('resume-modal').classList.remove('hidden'); }
+      catch (err) { showBanner(err.message); }
     }
     function closeResumeModal() { document.getElementById('resume-modal').classList.add('hidden'); }
-
     async function aiImproveResume() {
       const btn = document.getElementById('rmodal-ai-btn'); btn.disabled = true; btn.textContent = 'Improving...';
-      try {
-        const res = await api('/api/resumes/improve', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({markdown: document.getElementById('rmodal-md').value, instruction: document.getElementById('rmodal-instr').value || 'Tighten bullets'}) });
-        document.getElementById('rmodal-md').value = res.markdown;
-        showBanner('AI improved resume draft. Click Save & Rebuild PDF.');
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/resumes/improve', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({markdown: document.getElementById('rmodal-md').value, instruction: document.getElementById('rmodal-instr').value || 'Tighten bullets'}) }); document.getElementById('rmodal-md').value = res.markdown; showBanner('AI improved resume draft.'); }
+      catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; btn.textContent = 'AI Improve'; }
     }
-
     async function saveResumeEdit() {
       const btn = document.getElementById('rmodal-save-btn'); btn.disabled = true;
-      try {
-        const res = await api('/api/resumes/save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({file: currentResumeFile, markdown: document.getElementById('rmodal-md').value}) });
-        closeResumeModal(); showBanner('Updated PDF: ' + res.file); await loadAll();
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/resumes/save', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({file: currentResumeFile, markdown: document.getElementById('rmodal-md').value}) }); closeResumeModal(); showBanner('Updated PDF: ' + res.file); await loadAll(); }
+      catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; }
     }
-
     function openAutofillModal() { document.getElementById('autofill-modal').classList.remove('hidden'); }
     function closeAutofillModal() { document.getElementById('autofill-modal').classList.add('hidden'); }
     async function runAutofill() {
       const btn = document.getElementById('af-btn'); btn.disabled = true; btn.textContent = 'Parsing...';
-      try {
-        const res = await api('/api/settings/profile/autofill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({resume_text: document.getElementById('af-text').value}) });
-        closeAutofillModal(); showBanner(res.message); await loadAll();
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/settings/profile/autofill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({resume_text: document.getElementById('af-text').value}) }); closeAutofillModal(); showBanner(res.message); await loadAll(); }
+      catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; btn.textContent = 'Parse & Auto-Fill Profile'; }
     }
-
     async function runInterviewPrep() {
       const idx = parseInt(document.getElementById('prep-job-select').value || '1', 10);
       const btn = document.getElementById('prep-btn'); const think = document.getElementById('prep-thinking');
@@ -1026,29 +1218,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       } catch (err) { showBanner(err.message); }
       finally { btn.disabled = false; think.classList.add('hidden'); }
     }
-
     async function sendFollowup(appId, btn) {
       if (btn) btn.disabled = true;
       try { const res = await api('/api/followups/send', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({app_id: appId}) }); showBanner(res.message || 'Done'); await loadAll(); }
       catch (err) { showBanner(err.message); }
       finally { if (btn) btn.disabled = false; }
     }
-
     async function saveLLM() {
-      try {
-        const res = await api('/api/settings/llm', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ provider: document.getElementById('set-llm-prov').value, model: document.getElementById('set-llm-model').value, api_key: document.getElementById('set-llm-key').value }) });
-        document.getElementById('set-llm-key').value = ''; showBanner(res.message); await loadAll();
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/settings/llm', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ provider: document.getElementById('set-llm-prov').value, model: document.getElementById('set-llm-model').value, api_key: document.getElementById('set-llm-key').value }) }); document.getElementById('set-llm-key').value = ''; showBanner(res.message); await loadAll(); }
+      catch (err) { showBanner(err.message); }
     }
     async function testLLM() {
       try { showBanner('Testing AI connection...'); const res = await api('/api/settings/llm/test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' }); showBanner(res.message); }
       catch (err) { showBanner(err.message); }
     }
     async function saveSMTP() {
-      try {
-        const res = await api('/api/settings/smtp', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ host: document.getElementById('set-smtp-host').value, port: parseInt(document.getElementById('set-smtp-port').value || '587', 10), username: document.getElementById('set-smtp-user').value, password: document.getElementById('set-smtp-pass').value, dry_run: document.getElementById('set-smtp-dry').checked }) });
-        document.getElementById('set-smtp-pass').value = ''; showBanner(res.message); await loadAll();
-      } catch (err) { showBanner(err.message); }
+      try { const res = await api('/api/settings/smtp', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ host: document.getElementById('set-smtp-host').value, port: parseInt(document.getElementById('set-smtp-port').value || '587', 10), username: document.getElementById('set-smtp-user').value, password: document.getElementById('set-smtp-pass').value, dry_run: document.getElementById('set-smtp-dry').checked }) }); document.getElementById('set-smtp-pass').value = ''; showBanner(res.message); await loadAll(); }
+      catch (err) { showBanner(err.message); }
     }
     async function testSMTP() {
       try { showBanner('Testing SMTP login...'); const res = await api('/api/settings/smtp/test', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' }); showBanner(res.message); }
@@ -1522,6 +1708,113 @@ def dispatch_web_request(
                     )
                 )
                 return 200, "application/json; charset=utf-8", {"ok": True, "message": msg}
+
+            if clean_path == "/api/bulk/prepare":
+                indices = data.get("job_indices") or []
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                if not indices:
+                    selected_pairs = [(i + 1, j) for i, j in enumerate(jobs) if j.match_score >= 70][:10]
+                else:
+                    selected_pairs = [(int(i), jobs[int(i) - 1]) for i in indices if str(i).isdigit() and 1 <= int(i) <= len(jobs)]
+                prepared: List[Dict[str, Any]] = []
+                for idx, job in selected_pairs:
+                    dup = ctx.db.has_applied(job_id=job.id, apply_email=job.apply_email, company=job.company, title=job.title)
+                    if dup:
+                        prepared.append({
+                            "job_index": idx,
+                            "job_title": job.title,
+                            "company": job.company,
+                            "to_email": job.apply_email,
+                            "subject": "",
+                            "body": "",
+                            "pdf_path": "",
+                            "pdf_file": "",
+                            "score": 0,
+                            "passed": False,
+                            "duplicate": f"Already {dup.status}",
+                        })
+                        continue
+                    md = _run_coro(generate_tailored_resume_markdown(ctx.config.profile, job, ctx.llm))
+                    pdf_path = save_resume_bundle(
+                        md,
+                        candidate_name=ctx.config.profile.full_name or "candidate",
+                        company=job.company,
+                        role=job.title,
+                    )
+                    cover = _run_coro(generate_cover_letter(ctx.config.profile, job, ctx.llm))
+                    cand = ctx.config.profile.full_name.strip()
+                    subject = f"Application for {job.title} - {cand}" if cand else f"Application for {job.title}"
+                    report = validate_application(
+                        profile=ctx.config.profile,
+                        job=job,
+                        resume_md=md,
+                        cover_letter=cover,
+                        subject=subject,
+                        to_email=job.apply_email or "web@apply.local",
+                        pdf_path=pdf_path,
+                    )
+                    prepared.append({
+                        "job_index": idx,
+                        "job_title": job.title,
+                        "company": job.company,
+                        "to_email": job.apply_email,
+                        "subject": subject,
+                        "body": cover,
+                        "pdf_path": str(pdf_path),
+                        "pdf_file": pdf_path.name,
+                        "score": report.total_score,
+                        "passed": report.passed,
+                        "duplicate": "",
+                    })
+                return 200, "application/json; charset=utf-8", {"items": prepared}
+
+            if clean_path == "/api/bulk/send":
+                items = data.get("items") or []
+                jobs = apply_fast_match(ctx.config.profile, ctx.db.list_jobs())
+                results: List[Dict[str, Any]] = []
+                for item in items:
+                    idx = int(item.get("job_index", 0)) - 1
+                    if not (0 <= idx < len(jobs)):
+                        continue
+                    job = jobs[idx]
+                    to_email = str(item.get("to_email", "")).strip()
+                    subject = str(item.get("subject", "")).strip()
+                    ebody = str(item.get("body", "")).strip()
+                    pdf_path = Path(str(item.get("pdf_path", "")))
+                    if find_placeholders(f"{subject}\n{ebody}"):
+                        results.append({"company": job.company, "ok": False, "message": "Blocked (placeholders)"})
+                        continue
+                    if to_email:
+                        ok, msg = send_application_email(
+                            smtp_cfg=ctx.config.smtp,
+                            to_email=to_email,
+                            subject=subject,
+                            body=ebody,
+                            attachment_path=pdf_path if pdf_path.exists() else None,
+                            candidate_name=ctx.config.profile.full_name,
+                            candidate_email=ctx.config.profile.email,
+                        )
+                        status = ("Dry-Run" if ctx.config.smtp.dry_run else "Emailed") if ok else "Failed"
+                    else:
+                        ok, msg = True, "Saved to tracker (no email)."
+                        status = "Saved"
+                    if ok:
+                        ctx.db.record_application(
+                            ApplicationRecord(
+                                job_id=job.id,
+                                job_title=job.title,
+                                company=job.company,
+                                apply_email=to_email,
+                                apply_url=job.url,
+                                match_score=job.match_score,
+                                status=status,
+                                resume_path=str(pdf_path),
+                                cover_letter=ebody,
+                                notes=msg,
+                            )
+                        )
+                    results.append({"company": job.company, "ok": ok, "message": msg})
+                return 200, "application/json; charset=utf-8", {"results": results}
 
             if clean_path == "/api/interview":
                 idx = max(1, int(data.get("job_index", 1))) - 1
