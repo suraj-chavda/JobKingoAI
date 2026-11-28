@@ -12,7 +12,7 @@ from jobkingoai.web import run_web_server
 
 app = typer.Typer(
     name="jobkingoai",
-    help="JobKingoAI - Text-first AI job search, IIT-style resume generator, and auto-apply CLI.",
+    help="JobKingoAI - Text-first AI job search, ATS-standard resume generator, and auto-apply CLI.",
     invoke_without_command=True,
     no_args_is_help=False,
 )

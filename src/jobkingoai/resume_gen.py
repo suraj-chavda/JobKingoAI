@@ -1,4 +1,4 @@
-"""AI Resume & Cover Letter Generator + IIT-Style B&W PDF Exporter & Resume Parser."""
+"""AI Resume & Cover Letter Generator + ATS-Standard PDF Exporter & Resume Parser."""
 
 from __future__ import annotations
 
@@ -230,7 +230,7 @@ async def generate_tailored_resume_markdown(
     job: Optional[JobListing] = None,
     llm_client: Optional[LLMClient] = None,
 ) -> str:
-    """Generate a tailored, ATS-friendly IIT-style Markdown resume."""
+    """Generate a tailored, ATS-standard Markdown resume."""
     if llm_client is None or not llm_client.is_ready():
         return _fallback_resume_markdown(profile, job)
 
@@ -241,7 +241,7 @@ async def generate_tailored_resume_markdown(
         else f"TARGET ROLES: {', '.join(profile.target_roles) or profile.headline}"
     )
 
-    prompt = f"""Create a clean, black-and-white IIT-style resume in Markdown for this candidate.
+    prompt = f"""Create a clean, ATS-standard resume in Markdown for this candidate.
 Follow this exact structure:
 # FULL NAME
 *Role Title*
@@ -372,7 +372,7 @@ def _split_pair(line: str) -> Tuple[str, str]:
 
 
 def export_markdown_to_pdf(markdown_text: str, output_path: Path) -> Path:
-    """Render Markdown resume into a strict black-and-white IIT-style serif PDF."""
+    """Render Markdown resume into a clean, ATS-standard PDF."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     markdown_text = sanitize_human_text(markdown_text)
 

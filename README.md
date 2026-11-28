@@ -10,14 +10,14 @@
 </p>
 
 <p align="center">
-  <strong>JobKingoAI</strong> is an open-source, chat-first AI job search CLI that scrapes live jobs matched to your profile, scores every role (0–100%), generates ATS-friendly IIT-style black-and-white PDF resumes, validates every application against a 100-point rubric, and emails companies directly via SMTP.
+  <strong>JobKingoAI</strong> is an open-source, chat-first AI job search CLI that scrapes live jobs matched to your profile, scores every role (0–100%), generates ATS-standard PDF resumes, validates every application against a 100-point rubric, and emails companies directly via SMTP.
 </p>
 
 ---
 
 ## What Is JobKingoAI?
 
-**JobKingoAI** is a terminal-native, Claude-Code-style CLI built in Python for software engineers and job seekers who want automated, high-signal job applications without bloated web dashboards.
+**JobKingoAI** is a terminal-native, conversational CLI built in Python for software engineers and job seekers who want automated, high-signal job applications without bloated setup.
 
 Instead of manually copying job descriptions, tweaking resumes, and hunting for recruiter emails, you interact with **JobKingoAI** in plain English (or slash commands) right inside **macOS Terminal**, **Linux**, or **Windows CMD / PowerShell**:
 
@@ -42,7 +42,7 @@ jobkingoai > apply all the jobs for me
 | **Profile-Driven Job Scraper** | Concurrently fetches live remote & onsite roles from **Remotive**, **Arbeitnow**, **Jobicy**, and **Himalayas** using your profile roles and skills. |
 | **Company Email & URL Scraper** | Automatically extracts recruiter/company emails (`mailto:` and page text) and direct ATS links (`Greenhouse`, `Lever`, `Ashby`, `Workable`, `Wellfound`). |
 | **Profile Match Score (0–100%)** | Ranks every job by skill overlap, role alignment, and remote preference, plus optional deep AI match analysis. |
-| **IIT-Style B&W PDF Resumes** | Exports clean, black-and-white serif PDFs (`Times-Roman`) with strict anti-AI-cliche and zero em-dash sanitization. |
+| **ATS-Standard PDF Resumes** | Exports clean, black-and-white PDFs (`Helvetica`) with strict anti-AI-cliche and zero em-dash sanitization. |
 | **100-Point Pre-Send Validator** | Blocks weak, incomplete, or AI-sounding applications before any email leaves your machine. |
 | **Single & Bulk SMTP Auto-Mail** | Sends personalized emails with tailored PDF attachments via Gmail/SMTP, with **Dry-Run Safe Mode** enabled by default. |
 | **Just-in-Time Rule Prompts** | Never forces long upfront forms; only asks for missing details required by the validation rubric for the target job. |
@@ -56,7 +56,7 @@ flowchart LR
     U["User Chat / CLI"] --> R["Chat Intent Router"]
     R --> F["Live Job & Contact Scraper"]
     F --> M["Profile Match Scorer"]
-    M --> G["IIT-Style B&W PDF Resume Generator"]
+    M --> G["ATS-Standard PDF Resume Generator"]
     G --> V["100-Point Rule Validation Engine"]
     V -- "PASSED (>=75)" --> E["SMTP Auto-Mailer / Dry-Run Outbox"]
     V -- "BLOCKED" --> J["Just-in-Time Missing Detail Prompt"]
@@ -107,7 +107,7 @@ jobkingoai
 | `/search <query>` | `"find python jobs"` | Search live job boards for a specific role or tech stack |
 | `/view <#>` | `"show job 1"` | Inspect job details, skills gap, and run AI Deep Match |
 | `/validate <#>` | `"check job 1"` | Preview the 100-point pre-send validation rubric |
-| `/resume [#]` | `"generate my resume for 1"` | Create an IIT-style black-and-white PDF resume |
+| `/resume [#]` | `"generate my resume for 1"` | Create an ATS-standard PDF resume |
 | `/apply <#>` | `"apply to job 1"` | Validate, tailor PDF + cover letter, and mail company |
 | `/bulk <1,2 \| top>` | `"apply all jobs for me"` | Bulk apply to selected or all 70%+ matched jobs |
 | `/tracker` | `"show my applications"` | View saved, dry-run, blocked, and emailed applications |
@@ -143,7 +143,7 @@ Before any email is sent, **JobKingoAI** scores the application out of **100 poi
 No. It aggregates public endpoints from Remotive, Arbeitnow, Jobicy, and Himalayas without any job-board API keys.
 
 **Can I run JobKingoAI without an OpenAI/Gemini API key?**  
-Yes. You can connect a local **Ollama** model for free, or run completely offline from LLMs using JobKingoAI's built-in heuristic matcher, template resume/cover letter engine, and IIT-style PDF generator.
+Yes. You can connect a local **Ollama** model for free, or run completely offline from LLMs using JobKingoAI's built-in heuristic matcher, template resume/cover letter engine, and ATS-standard PDF generator.
 
 **Will JobKingoAI accidentally spam companies?**  
 No. **Dry-Run Safe Mode** is enabled by default (saving `.eml` previews locally), and the **100-Point Rule Validation Engine** blocks weak, unmatched, or incomplete applications before sending.

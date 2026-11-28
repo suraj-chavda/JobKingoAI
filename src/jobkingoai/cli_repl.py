@@ -1,4 +1,4 @@
-"""Claude-Code-style text-first interactive CLI shell for JobKingoAI."""
+"""Terminal-native text-first interactive CLI shell for JobKingoAI."""
 
 from __future__ import annotations
 
@@ -104,7 +104,7 @@ class JobKingoAIShell:
             ("/jobs", "Show the currently loaded & ranked jobs table"),
             ("/view <#>", "Read job # details, matched/missing skills, and run AI Deep Match"),
             ("/validate <#>", "Run pre-send Rule Validation Rubric on job # before applying"),
-            ("/resume [#]", "Generate tailored IIT-style B&W PDF resume (for job # or general)"),
+            ("/resume [#]", "Generate tailored ATS-standard PDF resume (for job # or general)"),
             ("/apply <#>", "Auto-apply to a single job (tailor PDF + review/edit + email)"),
             ("/mail <email>", "Tailor resume & email for an existing recruiter/company email"),
             ("/bulk <1,2,3 | top>", "Prepare, review/modify, and bulk apply to jobs"),
@@ -513,7 +513,7 @@ class JobKingoAIShell:
             if not job:
                 return
         target = f"{job.title} at {job.company}" if job else "General Profile"
-        with console.status(f"Generating IIT-style B&W resume PDF for {target}..."):
+        with console.status(f"Generating ATS-standard resume PDF for {target}..."):
             md = asyncio.run(generate_tailored_resume_markdown(self.config.profile, job, self.llm))
             pdf_path = save_resume_bundle(
                 md,
@@ -900,7 +900,7 @@ class JobKingoAIShell:
         self._ask_missing_for_job(job)
 
         try:
-            with console.status(f"Tailoring IIT-style PDF resume & email for {company}..."):
+            with console.status(f"Tailoring ATS-standard PDF resume & email for {company}..."):
                 prep = self._prepare_application(job, target_email)
         except Exception as exc:
             console.print(f"[red]Failed to prepare application: {exc}[/]")

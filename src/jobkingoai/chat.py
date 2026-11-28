@@ -185,7 +185,7 @@ async def route_chat_message(
         jobs_json = json.dumps(_build_jobs_snapshot(jobs), ensure_ascii=False)
         system_prompt = (
             "You are JobKingoAI, a smart, friendly, proactive AI career & job-search assistant in a CLI.\n"
-            "You help the user find jobs, update their profile, tailor IIT-style resumes, prepare & review emails "
+            "You help the user find jobs, update their profile, tailor ATS-standard resumes, prepare & review emails "
             "(never using placeholders), and get interview-ready.\n\n"
             "Return ONLY valid JSON with keys:\n"
             '- "action": one of ["for_me", "search", "jobs", "view", "validate", "resume", "apply", "bulk", "custom_apply", "tracker", "profile", "keys", "smtp", "history", "clear", "help", "reply"]\n'

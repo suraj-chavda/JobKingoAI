@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "jobkingoai"
 version = "0.1.0"
-description = "Chat-first AI job search CLI: live job scraping, profile match scoring, IIT-style PDF resume generator, pre-send rule validation, and SMTP auto-apply."
+description = "Chat-first AI job search CLI: live job scraping, profile match scoring, ATS-standard PDF resume generator, pre-send rule validation, and SMTP auto-apply."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.9"
